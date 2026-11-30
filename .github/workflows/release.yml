@@ -64,8 +64,10 @@ jobs:
       FFMPEG_ZIP: snapflare-ffmpeg-windows-x86_64.zip
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-        with: { components: clippy }
+      # A named version, so GitHub builds with the Rust the code was tested on
+      # and a new one never changes a release by itself.
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: 1.100.1, components: clippy }
       - uses: Swatinem/rust-cache@v2
         with: { workspaces: snapflare-rs }
 
@@ -103,6 +105,8 @@ jobs:
           $exe = Join-Path $dir 'x\ffmpeg.exe'
           if (-not (Test-Path $exe)) { throw "the FFmpeg zip has no ffmpeg.exe" }
           echo "SNAPFLARE_FFMPEG=$exe" >> $env:GITHUB_ENV
+          # The tests run this same file, wherever cargo puts their binaries.
+          echo "SNAPFLARE_TEST_FFMPEG=$exe" >> $env:GITHUB_ENV
           echo "FFMPEG_LICENSE=$(Join-Path $dir 'x\LICENSE.txt')" >> $env:GITHUB_ENV
           echo "FFMPEG_HW=$hw" >> $env:GITHUB_ENV
           "Bundling $name from $tag"

@@ -178,11 +178,14 @@ fn ffmpeg_source() -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-/// `target/<profile>/`. Cargo gives build scripts an `OUT_DIR` of
-/// `target/<profile>/build/<package>-<hash>/out`, three levels below it.
+/// `target/<profile>/`, the folder above `build`. Cargo gives build scripts
+/// an `OUT_DIR` of `target/<profile>/build/<package>-<hash>/out`, and newer
+/// ones (seen on 1.100) `target/<profile>/build/<package>/<hash>/out`, so the
+/// levels are not counted.
 fn profile_dir() -> Option<PathBuf> {
     let out_dir = PathBuf::from(env::var("OUT_DIR").ok()?);
-    let profile = out_dir.ancestors().nth(3)?;
+    let build = out_dir.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "build"))?;
+    let profile = build.parent()?;
     profile.is_dir().then(|| profile.to_path_buf())
 }
 
