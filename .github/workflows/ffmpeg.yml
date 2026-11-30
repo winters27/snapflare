@@ -12,14 +12,14 @@
 # published as a GitHub Release tagged RELEASE_TAG (never marked "latest", so
 # the app's update check keeps seeing only app releases), with:
 #
-#   <ZIP>                                 ffmpeg.exe + its license + BUILD.txt
+#   <FFMPEG_ZIP>                          ffmpeg.exe + its license + BUILD.txt
 #   SHA256SUMS                            checked by release.yml before it unpacks
 #   ffmpeg-<version>.tar.xz               FFmpeg's source (GPL)
 #   nv-codec-headers-<tag>.tar.gz         NVIDIA's encoder headers (MIT)
 #   msys2-sources/*.src.tar.zst           x264, libvpx, opus, zlib and AMF headers
 #
-# RELEASE_TAG and ZIP are each named once, below; release.yml's FFMPEG_TAG
-# and FFMPEG_ZIP name the same two. A new build of the same FFmpeg version
+# RELEASE_TAG and FFMPEG_ZIP are each named once, below; release.yml's
+# FFMPEG_TAG and FFMPEG_ZIP name the same two. A new build of the same FFmpeg version
 # gets a new tag, so a published release never changes under a built app.
 # The first build, the ffmpeg-7.1.2 release, has no hardware encoders and
 # named its zip framefang-ffmpeg-windows-x86_64.zip; release.yml falls back
@@ -37,8 +37,9 @@ env:
   FFMPEG_VERSION: '7.1.2'
   # The release this run publishes (hw1: NVENC and AMF added).
   RELEASE_TAG: 'ffmpeg-7.1.2-hw1'
-  # The zip in it.
-  ZIP: 'snapflare-ffmpeg-windows-x86_64.zip'
+  # The zip in it. Not named ZIP: the zip program reads that variable as its
+  # own default options and would take the name as the archive to write.
+  FFMPEG_ZIP: 'snapflare-ffmpeg-windows-x86_64.zip'
   # NVIDIA's headers, pinned to SDK 12.0 (the oldest FFmpeg 7.1 accepts),
   # not MSYS2's ffnvcodec-headers package (SDK 13): an FFmpeg built on SDK
   # 13 headers refuses every NVIDIA driver older than 570, while SDK 12.0
@@ -159,7 +160,7 @@ jobs:
             echo "Configure:"
             grep -m1 "^configure" "ffmpeg-$FFMPEG_VERSION/ffbuild/config.log" || head -1 "ffmpeg-$FFMPEG_VERSION/ffbuild/config.log"
           } > dist/pkg/BUILD.txt
-          (cd dist/pkg && zip -9 "../$ZIP" ffmpeg.exe LICENSE.txt BUILD.txt)
+          (cd dist/pkg && zip -9 "../$FFMPEG_ZIP" ffmpeg.exe LICENSE.txt BUILD.txt)
           cp "ffmpeg-$FFMPEG_VERSION.tar.xz" "nv-codec-headers-$NV_HEADERS.tar.gz" dist/
           # Corresponding source for the linked libraries and the AMF headers,
           # as MSYS2 publishes it.
@@ -169,7 +170,7 @@ jobs:
               "https://repo.msys2.org/mingw/sources/mingw-w64-$p-$pv.src.tar.zst" \
               || echo "warning: no source package for $p $pv"
           done
-          (cd dist && sha256sum "$ZIP" > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum "$FFMPEG_ZIP" > SHA256SUMS && cat SHA256SUMS)
 
       # In PowerShell: GitHub's `gh` CLI is on the runner's own PATH, not
       # inside the MSYS2 shell the build steps use.
@@ -180,7 +181,7 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           $files = @(
-            "dist/$env:ZIP",
+            "dist/$env:FFMPEG_ZIP",
             'dist/SHA256SUMS',
             "dist/ffmpeg-$env:FFMPEG_VERSION.tar.xz",
             "dist/nv-codec-headers-$env:NV_HEADERS.tar.gz"
