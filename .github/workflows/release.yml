@@ -134,8 +134,11 @@ jobs:
           $beside = 'target\release\ffmpeg.exe'
           if (-not (Test-Path $beside)) { throw "build.rs put no ffmpeg.exe beside snapflare.exe" }
           if ((Get-FileHash $beside).Hash -ne (Get-FileHash $env:SNAPFLARE_FFMPEG).Hash) { throw "$beside is not the downloaded FFmpeg" }
-          & $beside -hide_banner -version | Select-Object -First 1
+          # Read whole, then shown: cut off by Select-Object, FFmpeg is stopped
+          # early and leaves no exit code of 0.
+          $version = & $beside -hide_banner -version
           if ($LASTEXITCODE -ne 0) { throw "the bundled FFmpeg does not run" }
+          $version | Select-Object -First 1
           # The encoders the app's probe can try: Media Foundation's in every
           # build, NVIDIA's and AMD's in ours from ffmpeg-7.1.2-hw1 on.
           $encoders = & $beside -hide_banner -encoders | Out-String
