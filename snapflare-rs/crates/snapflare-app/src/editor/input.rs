@@ -290,6 +290,7 @@ impl Overlay {
         let slot = slot_at(slots, tool_panel_origin(slots, bounds, sel), p).filter(|_| self.mode != Mode::Record);
         if let Some((_, slot)) = slot {
             match slot {
+                ToolSlot::Move => self.toggle_select_mode(),
                 ToolSlot::Tool(t) => self.pick_tool(t),
                 ToolSlot::Ink => self.press_ink_slot(),
                 ToolSlot::Undo => self.undo(),
@@ -393,16 +394,9 @@ impl Overlay {
             let _ = self.window.drag_window();
             return;
         }
-        // A press on a mark takes it and moves it, as select mode does, so
-        // text, arrows and the rest move without a mode to find first.
-        if let Some(index) = self.ink_to_grab() {
-            self.select.picked = Some(index);
-            self.state = State::Moving;
-            self.select.last = self.pointer;
-            self.select.moved = (0.0, 0.0);
-            self.repaint();
-            return;
-        }
+        // With a tool in hand a press always draws, over a mark or not:
+        // moving is Move's alone (Brandon 2026-11-29: writing a T, its second
+        // stroke picked up the first).
         let at = Point2::new(self.pointer.0 as f32, self.pointer.1 as f32);
         match self.tool {
             // Step places a numbered marker where it is clicked; there is no
@@ -725,10 +719,8 @@ impl Overlay {
             };
         }
         if letter == 's' {
-            // S: select mode. No tool's key is S, so nothing is hidden.
-            self.select.on = !self.select.on;
-            if !self.select.on { self.select.picked = None; }
-            self.repaint();
+            // S: select mode, as its button. No tool's key is S.
+            self.toggle_select_mode();
         } else if let Some(t) = Tool::from_key(c) {
             // As its button: out of select mode (or the next click would move
             // ink instead of drawing) and its flyout out.
@@ -846,23 +838,24 @@ impl Overlay {
         }
     }
 
-    /// The mark a press with the tool in hand would take to move instead of
-    /// drawing: any but Highlight (its press picks a word) and Crop (its
-    /// press shapes the crop). Areas are taken by their edge only
-    /// (`edit::grab_test`), so a stroke can still start inside a blur.
-    pub(super) fn ink_to_grab(&self) -> Option<usize> {
-        if !self.armed || matches!(self.tool, Tool::Highlight | Tool::Crop) || self.select.on { return None; }
-        let p = Point2::new(self.pointer.0 as f32, self.pointer.1 as f32);
-        match &self.clip {
-            Some(clip) => self.ink.iter().rposition(|a| visible_at(a, clip.at) && edit::grab_test(a, p)),
-            None => edit::grab_topmost(&self.ink, p),
+    /// Select mode on or off: the column's Move button and S.
+    pub(super) fn toggle_select_mode(&mut self) {
+        if self.select.on {
+            self.leave_select_mode();
+        } else {
+            self.select.on = true;
+            self.flyout = None;
+            self.stop_picking();
         }
+        self.refresh_tip();
+        self.refresh_grip();
+        self.update_cursor();
+        self.repaint();
     }
 
     /// A held annotation let go: its whole drag is one undo step, so one
     /// Ctrl+Z puts it back where it started. Also before any key that would
-    /// drop the pick mid-drag. Taken with a tool in hand rather than in
-    /// select mode, it is let go of entirely.
+    /// drop the pick mid-drag.
     fn finish_move(&mut self) {
         self.state = State::Ready;
         let (dx, dy) = std::mem::take(&mut self.select.moved);

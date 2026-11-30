@@ -92,7 +92,7 @@ pub(super) fn editor_frame(s: f32) -> Frame {
     {
         let mut c = Canvas::keyed(&mut px, w, h, KEY);
         chrome(&mut c, s, &mut counts, |c| {
-            let look = ColumnLook { active: Some(Tool::Step), ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: false };
+            let look = ColumnLook { active: Some(Tool::Step), moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: false };
             draw_tool_panel(c, &EDITOR_SLOTS, screen, pic, look, |i| if i == 3 { 1.0 } else if i == 4 { 0.4 } else { 0.0 });
             draw_action_panel(c, screen, pic, &LOCKED_ACTIONS, false, |i| if i == 1 { 1.0 } else { 0.0 });
             draw_tooltip(c, screen, "Copy [Ctrl] + [C]  //  hold [Shift] to copy its text", 520, 700, false);
@@ -126,7 +126,7 @@ pub(super) fn capture_frame(s: f32) -> Frame {
         let mut c = Canvas::new(&mut px, w, h);
         chrome(&mut c, s, &mut counts, |c| {
             let slots = ToolSet::Picker.slots();
-            let look = ColumnLook { active: Some(Tool::Arrow), ink: InkSlot { color: 0x2080FF, live: true }, can_undo: true, can_redo: true, shadow: true };
+            let look = ColumnLook { active: Some(Tool::Arrow), moving: false, ink: InkSlot { color: 0x2080FF, live: true }, can_undo: true, can_redo: true, shadow: true };
             draw_tool_panel(c, slots, screen, sel, look, |i| if i == 5 { 1.0 } else { 0.0 });
             draw_action_panel(c, screen, sel, &CAPTURE_ACTIONS, true, |i| if i == 3 { 0.6 } else { 0.0 });
             draw_tooltip(c, screen, "Rectangle [R]", 960, 300, true);
@@ -204,7 +204,8 @@ fn the_editor_chrome_keeps_its_golden_pixels() {
     // and the cut-out colour off the grey axis; the page map has none of these.
     // Retaken again that day for Brandon's picks: slider B (the capture's
     // timeline and the flyouts) and the reading tag's glyph and plain words.
-    assert_eq!(got, [837495571178519566, 476169214748303848, 5451960284572507211, 8760299531919591237],
+    // Retaken after 2.0.0 when Move joined the column (the first two only).
+    assert_eq!(got, [4225742432099409942, 7254990277559907226, 5451960284572507211, 8760299531919591237],
                "the editor's chrome changed at 100 %");
 }
 
@@ -259,7 +260,8 @@ fn the_editor_window_has_room_for_its_chrome_at_its_scale() {
                 let l = flyout_layout(tool);
                 // Kept on the window down the way, as `flyout_rect` keeps it.
                 let h = l.h.min(screen.3);
-                fits((origin.0 + cw + super::flyout::FLYOUT_GAP, origin.1.clamp(0, screen.3 - h), l.w, h), "a flyout");
+                let (x, _) = super::tools::flyout_side(origin.0, cw, l.w, (screen.0, screen.2), true);
+                fits((x, origin.1.clamp(0, screen.3 - h), l.w, h), "a flyout");
             }
             let row = action_panel_origin(screen, sel, &LOCKED_ACTIONS);
             let (rw, rh) = action_panel_dims(&LOCKED_ACTIONS);
@@ -298,7 +300,7 @@ fn panels_beside_a_device_picture_never_cover_it() {
             let mut c = Canvas::new(&mut px, w, h);
             let mut out = Scaled::new(&mut c, s);
             let (screen, pic) = (to_chrome((0, 0, w as i32, h as i32), s), to_chrome(pic_d, s));
-            let look = ColumnLook { active: Some(Tool::Pen), ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: true, shadow: false };
+            let look = ColumnLook { active: Some(Tool::Pen), moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: true, shadow: false };
             draw_tool_panel(&mut out, &EDITOR_SLOTS, screen, pic, look, |_| 0.0);
             draw_action_panel(&mut out, screen, pic, &LOCKED_ACTIONS, false, |_| 0.0);
         }

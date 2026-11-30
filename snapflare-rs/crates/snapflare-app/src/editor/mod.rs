@@ -41,6 +41,7 @@
 //! | `paint`, `chrome`, `dock`, `video` | drawing helpers, the timeline |
 
 mod chrome;
+mod flash;
 mod cross;
 mod dock;
 mod flyout;
@@ -546,6 +547,11 @@ pub struct Overlay {
     /// An Esc confirmation on screen: the next Esc goes through with it.
     confirm: Option<Discard>,
     opened_at: Instant,
+    /// Since when the panels have shown (the flash runs once as they come
+    /// up); `None` while they don't.
+    panels_since: Option<Instant>,
+    /// The same for the capture type bar, from its first frame on screen.
+    bar_since: Option<Instant>,
     /// What the timed parts of the chrome showed in the last frame; the
     /// tray's tick redraws when `timed_look` says otherwise.
     timed_drawn: hover::TimedLook,
@@ -724,7 +730,7 @@ mod tests {
             let mut px = vec![0x00_30_40_50u32; w * h];
             let mut c = paint::Canvas::new(&mut px, w, h);
             let (screen, sel) = ((0, 0, 900, 700), (200, 120, 420, 380));
-            let look = chrome::ColumnLook { active: Some(Tool::Arrow), ink: chrome::InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: true };
+            let look = chrome::ColumnLook { active: Some(Tool::Arrow), moving: false, ink: chrome::InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: true };
             chrome::draw_tool_panel(&mut c, &panels::EDITOR_SLOTS, screen, sel, look, |i| if i == 2 { 1.0 } else { 0.0 });
             chrome::draw_action_panel(&mut c, screen, sel, &panels::LOCKED_ACTIONS, true, |_| 0.0);
             chrome::draw_tooltip(&mut c, screen, "Rectangle [R]", 660, 300, true);

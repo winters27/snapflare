@@ -115,22 +115,23 @@ impl Modifiers {
 }
 
 /// One key a hotkey can use: its Win32 virtual-key code (the settings.json
-/// wire format), the name Settings shows, and whether it may be bound alone.
+/// wire format), the name Settings shows, and whether binding it alone takes
+/// nothing from typing.
 #[derive(Debug, Clone, Copy)]
 pub struct KeyInfo {
     pub vk: u32,
     pub label: &'static str,
     /// A key that is not for typing or moving around (Print Screen, F-keys,
-    /// Pause, media keys) works on its own. A typing key (letters, digits,
-    /// punctuation, Space, arrows, the numpad) needs Ctrl, Alt, Shift or Win
-    /// with it: bound alone, it would stop typing that character everywhere.
+    /// Pause, media keys) is free on its own. A typing key (letters, digits,
+    /// punctuation, Space, arrows, the numpad) may be bound alone too, but
+    /// then it does nothing else in any app, and Settings says so.
     pub alone: bool,
 }
 
 const fn k(vk: u32, label: &'static str, alone: bool) -> KeyInfo { KeyInfo { vk, label, alone } }
 
 /// Every key Settings can bind, in one place: the rebind widget, the labels,
-/// the "needs a modifier" guard and the platform registration all read it.
+/// the typing key note and the platform registration all read it.
 /// Labels are ASCII (the 5x7 bitmap font has nothing else).
 pub const KEYS: &[KeyInfo] = &[
     k(0x08, "Backspace", false), k(0x09, "Tab", false), k(0x0D, "Enter", false),
@@ -184,8 +185,8 @@ pub fn vk_label(vk: u32) -> Option<&'static str> {
     key_info(vk).map(|i| i.label)
 }
 
-/// Whether `vk` with no modifier makes a sensible hotkey. Keys we don't know
-/// are treated as special keys and allowed.
+/// Whether `vk` with no modifier is a hotkey that takes nothing from typing.
+/// Keys we don't know are treated as special keys.
 pub fn bindable_alone(vk: u32) -> bool {
     key_info(vk).map_or(true, |i| i.alone)
 }
@@ -201,10 +202,22 @@ pub fn typing_safe_modifiers() -> Modifiers {
     }
 }
 
-/// Whether `hk` would take a key away from typing: a typing key (see
-/// [`KeyInfo::alone`]) with none of [`typing_safe_modifiers`].
+/// Whether `hk` takes a key away from typing: a typing key (see
+/// [`KeyInfo::alone`]) with none of [`typing_safe_modifiers`]. Allowed
+/// (Brandon 2026-11-29: "users should be able to make it whatever theyd
+/// like"), said as it is bound, and let go while the editor is open.
 pub fn blocks_typing(hk: &Hotkey) -> bool {
     !bindable_alone(hk.virtual_key) && !hk.modifiers.intersects(typing_safe_modifiers())
+}
+
+/// `s` with every shortcut that takes a key from typing unset: what is
+/// registered while the editor, whose tools and text use those keys, is open.
+pub fn without_typing_shortcuts(s: &AppSettings) -> AppSettings {
+    let mut s = s.clone();
+    for action in crate::hotkeys::HotkeyAction::ALL {
+        if s.hotkey_for(action).is_some_and(|hk| blocks_typing(&hk)) { s.set_hotkey_for(action, None); }
+    }
+    s
 }
 
 /// Everything Snapflare remembers between runs.
@@ -1299,7 +1312,22 @@ mod tests {
     }
 
     #[test]
-    fn a_typing_key_needs_a_modifier_that_stops_it_typing() {
+    fn only_the_shortcuts_that_take_a_typing_key_are_let_go() {
+        use crate::hotkeys::HotkeyAction;
+        let mut s = AppSettings::default();
+        let bare = Hotkey { modifiers: Modifiers::empty(), virtual_key: 0x53 };
+        let chord = Hotkey { modifiers: Modifiers::CONTROL | Modifiers::SHIFT, virtual_key: 0x54 };
+        s.set_hotkey_for(HotkeyAction::Capture, Some(bare));
+        s.set_hotkey_for(HotkeyAction::CaptureText, Some(chord));
+        let left = without_typing_shortcuts(&s);
+        assert_eq!(left.hotkey_for(HotkeyAction::Capture), None);
+        assert_eq!(left.capture_switch_chord(), None, "nor its switch chord");
+        assert_eq!(left.hotkey_for(HotkeyAction::CaptureText), Some(chord));
+        assert_eq!(s.hotkey_for(HotkeyAction::Capture), Some(bare), "the settings themselves keep it");
+    }
+
+    #[test]
+    fn a_typing_key_is_one_whose_modifiers_leave_it_typing() {
         let hk = |m: Modifiers, vk: u32| Hotkey { modifiers: m, virtual_key: vk };
         assert!(blocks_typing(&hk(Modifiers::empty(), 0x53)), "S alone types S");
         assert!(blocks_typing(&hk(Modifiers::SHIFT, 0x53)), "Shift+S types a capital S");

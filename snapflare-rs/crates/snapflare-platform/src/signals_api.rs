@@ -43,6 +43,9 @@ pub enum SignalsCmd {
     /// Hand every key going down to listening session `gen` as
     /// [`SignalsEvent::Key`] instead of matching bindings; `None` ends it.
     Listen(Option<u64>),
+    /// Take the keyboard's raw input again: one window per process has it,
+    /// and winit claims it as the event loop is made, after this thread did.
+    ClaimRawKeys,
     /// When the daily update check is next due, or `None` with checks off.
     UpdateDue(Option<SystemTime>),
     /// The app is quitting for good: later launches are answered `Closing`.

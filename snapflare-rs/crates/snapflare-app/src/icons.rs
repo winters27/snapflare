@@ -16,6 +16,8 @@ use tiny_skia::{FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, S
 pub enum IconKind {
     /// The tool panel's button for an annotation tool.
     Tool(Tool),
+    /// Four arrows from one middle: moving what is drawn.
+    Move,
     Undo,
     Redo,
     Pin,
@@ -162,6 +164,14 @@ fn draw_action(g: &mut Glyph, ink: &Ink, icon: IconKind, accent: Option<[u8; 4]>
     let (paint, line) = (&ink.solid, &ink.line);
     match icon {
         IconKind::Tool(tool) => draw_tool(g, ink, tool),
+        IconKind::Move => {
+            g.stroke_opt(poly(&[(18.0, 9.0), (18.0, 27.0)], false), paint, line);
+            g.stroke_opt(poly(&[(9.0, 18.0), (27.0, 18.0)], false), paint, line);
+            g.stroke_opt(poly(&[(15.0, 12.0), (18.0, 9.0), (21.0, 12.0)], false), paint, line);
+            g.stroke_opt(poly(&[(15.0, 24.0), (18.0, 27.0), (21.0, 24.0)], false), paint, line);
+            g.stroke_opt(poly(&[(12.0, 15.0), (9.0, 18.0), (12.0, 21.0)], false), paint, line);
+            g.stroke_opt(poly(&[(24.0, 15.0), (27.0, 18.0), (24.0, 21.0)], false), paint, line);
+        }
         IconKind::Undo => return_arrow(g, ink, false),
         IconKind::Redo => return_arrow(g, ink, true),
         IconKind::Pin => {
@@ -380,7 +390,8 @@ fn composite(frame: &mut [u32], stride: usize, height: usize, origin: (i32, i32)
 mod tests {
     use super::*;
 
-    const ALL: [IconKind; 21] = [
+    const ALL: [IconKind; 22] = [
+        IconKind::Move,
         IconKind::Tool(Tool::Pen), IconKind::Tool(Tool::Line), IconKind::Tool(Tool::Arrow),
         IconKind::Tool(Tool::Rectangle), IconKind::Tool(Tool::Ellipse), IconKind::Tool(Tool::Marker),
         IconKind::Tool(Tool::Highlight),

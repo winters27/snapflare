@@ -39,27 +39,35 @@ const SEP_ROOM: i32 = 5 + 1 + 5 + PANEL_GAP;
 
 /// A button in the tool column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ToolSlot { Tool(Tool), Ink, Undo, Redo }
+pub(super) enum ToolSlot {
+    /// Select mode: marks are moved, not drawn.
+    Move,
+    Tool(Tool),
+    Ink,
+    Undo,
+    Redo,
+}
 
-/// A column: `tools` in order, then the ink slot, Undo and Redo.
+/// A column: Move, `tools` in order, then the ink slot, Undo and Redo.
 const fn column<const N: usize>(tools: &[Tool]) -> [ToolSlot; N] {
-    assert!(tools.len() + 3 == N, "a column is its tools plus the ink slot, Undo and Redo");
+    assert!(tools.len() + 4 == N, "a column is Move, its tools, the ink slot, Undo and Redo");
     let mut slots = [ToolSlot::Redo; N];
+    slots[0] = ToolSlot::Move;
     let mut i = 0;
     while i < tools.len() {
-        slots[i] = ToolSlot::Tool(tools[i]);
+        slots[i + 1] = ToolSlot::Tool(tools[i]);
         i += 1;
     }
-    slots[i] = ToolSlot::Ink;
-    slots[i + 1] = ToolSlot::Undo;
+    slots[i + 1] = ToolSlot::Ink;
+    slots[i + 2] = ToolSlot::Undo;
     slots
 }
 
-/// The column's groups, each closed by a fading separator: drawing,
-/// marking, effects, then the foot (ink, Undo, Redo).
+/// The column's groups, each closed by a fading separator: Move and
+/// drawing, marking, effects, then the foot (ink, Undo, Redo).
 fn group(slot: ToolSlot) -> u8 {
     match slot {
-        ToolSlot::Tool(Tool::Pen | Tool::Line | Tool::Arrow | Tool::Rectangle | Tool::Ellipse) => 0,
+        ToolSlot::Move | ToolSlot::Tool(Tool::Pen | Tool::Line | Tool::Arrow | Tool::Rectangle | Tool::Ellipse) => 0,
         ToolSlot::Tool(Tool::Marker | Tool::Highlight | Tool::Text | Tool::Step) => 1,
         ToolSlot::Tool(Tool::Pixelate | Tool::Spotlight | Tool::Magnify | Tool::Crop) => 2,
         ToolSlot::Ink | ToolSlot::Undo | ToolSlot::Redo => 3,
@@ -72,14 +80,14 @@ fn seps_before(slots: &[ToolSlot], i: usize) -> i32 {
 }
 
 /// The editor window's column: every tool, Crop included.
-pub(super) const EDITOR_SLOTS: [ToolSlot; 16] = column(&[
+pub(super) const EDITOR_SLOTS: [ToolSlot; 17] = column(&[
     Tool::Pen, Tool::Line, Tool::Arrow, Tool::Rectangle, Tool::Ellipse, Tool::Marker,
     Tool::Highlight, Tool::Text, Tool::Step, Tool::Pixelate, Tool::Spotlight, Tool::Magnify, Tool::Crop,
 ]);
 
 /// A capture edited in place on the frozen desktop: no Crop, since the
 /// selection's own handles crop.
-const PICKER_SLOTS: [ToolSlot; 15] = column(&[
+const PICKER_SLOTS: [ToolSlot; 16] = column(&[
     Tool::Pen, Tool::Line, Tool::Arrow, Tool::Rectangle, Tool::Ellipse, Tool::Marker,
     Tool::Highlight, Tool::Text, Tool::Step, Tool::Pixelate, Tool::Spotlight, Tool::Magnify,
 ]);
@@ -88,7 +96,7 @@ const PICKER_SLOTS: [ToolSlot; 15] = column(&[
 /// Magnify would freeze the clip where they dim or enlarge it, Crop can't
 /// change a fixed frame, and Highlight reads its words once while a clip
 /// moves on.
-const VIDEO_SLOTS: [ToolSlot; 12] = column(&[
+const VIDEO_SLOTS: [ToolSlot; 13] = column(&[
     Tool::Pen, Tool::Line, Tool::Arrow, Tool::Rectangle, Tool::Ellipse, Tool::Marker,
     Tool::Text, Tool::Step, Tool::Pixelate,
 ]);
@@ -211,43 +219,108 @@ pub(super) fn action_panel_dims(actions: &[Action]) -> (i32, i32) {
     (last + ACTION_PAD, PANEL_BTN + 2 * ACTION_PAD)
 }
 
+/// No room beside the selection on either side for a column `w` wide: it
+/// stands inside, at the selection's right.
+fn column_inside(bounds: Rect4, sel: Rect4, w: i32) -> bool {
+    sel.0 + sel.2 + PANEL_OFFSET + w > bounds.0 + bounds.2 && sel.0 - w - PANEL_OFFSET < bounds.0
+}
+
+/// No room under or over the selection for a row `h` tall: it stands
+/// inside, at the selection's foot.
+fn row_inside(bounds: Rect4, sel: Rect4, h: i32) -> bool {
+    sel.1 + sel.3 + PANEL_OFFSET + h > bounds.1 + bounds.3 && sel.1 - h - PANEL_OFFSET < bounds.1
+}
+
+/// The right and foot edges panels standing inside `sel` keep clear of: the
+/// selection's own, or the monitor's where it ends first.
+fn inner_edges(bounds: Rect4, sel: Rect4) -> (i32, i32) {
+    ((sel.0 + sel.2).min(bounds.0 + bounds.2) - PANEL_OFFSET, (sel.1 + sel.3).min(bounds.1 + bounds.3) - PANEL_OFFSET)
+}
+
 /// The tool column's top left for a selection `sel` on the monitor
 /// `bounds`. Right of the selection unless that runs off the monitor, then
-/// left of it. Its foot is level with the selection's, beside the action
-/// row, so on a short capture the column grows upward instead of hanging
-/// far below; a monitor's edges hold it on screen. Clamping to the monitor
-/// rather than the whole frame is what keeps it from drifting onto the
-/// screen next door instead of flipping sides.
+/// left of it, then (the selection as wide as the screen) inside it at its
+/// bottom right, over the action row's end, so the two open next to each
+/// other (Brandon 2026-11-29: with the whole screen captured the
+/// column went to one side and the row to the other). Its foot is level
+/// with the selection's, beside the action row, so on a short capture the
+/// column grows upward instead of hanging far below; a monitor's edges hold
+/// it on screen. Clamping to the monitor rather than the whole frame is
+/// what keeps it from drifting onto the screen next door instead of
+/// flipping sides.
 pub(super) fn tool_panel_origin(slots: &[ToolSlot], bounds: Rect4, sel: Rect4) -> (i32, i32) {
     let (bx, by, bw, bh) = bounds;
     let (w, h) = tool_panel_dims(slots);
+    // The widest row this column stands with.
+    let actions: &[Action] = if slots.contains(&ToolSlot::Tool(Tool::Crop)) { &LOCKED_ACTIONS } else { &CAPTURE_ACTIONS };
+    let (rx, ry, rw, rh) = row_alone(bounds, sel, actions);
+    if column_inside(bounds, sel, w) {
+        let (right, foot) = inner_edges(bounds, sel);
+        // Over the row's end where that stands inside too, so the column's
+        // tips and flyouts open clear of it; beside it on a screen too short
+        // for both (the row then moves over).
+        let over = if row_inside(bounds, sel, rh) { ry - PANEL_OFFSET } else { foot };
+        // A row over the selection has it hang from the top, under the row.
+        let y = if ry + rh <= sel.1 { (sel.1 + PANEL_OFFSET).min(by + bh - h) }
+                else if over - h >= by { over - h } else { foot - h };
+        return ((right - w).max(bx), y.max(by));
+    }
     let right = sel.0 + sel.2 + PANEL_OFFSET;
     let mut x = if right + w > bx + bw { sel.0 - w - PANEL_OFFSET } else { right };
     // Its foot on the selection's frame line, one pixel outside the picture.
     let y = (sel.1 + sel.3 - h + 1).min(by + bh - h).max(by);
-    // A short selection at the monitor's top: held on screen, the column
-    // runs past the selection's foot into the action row's band. On the
-    // left it then stands clear of the widest row, which right-aligns with
-    // the selection and reaches past a narrow one's left edge.
-    if x < sel.0 && y + h > sel.1 + sel.3 + PANEL_OFFSET {
-        let row_left = sel.0 + sel.2 + 1 - action_panel_dims(&CAPTURE_ACTIONS).0;
-        x = x.min(row_left - PANEL_OFFSET - w);
+    // Where it runs into the row's band (a short selection at the monitor's
+    // top, or one as tall as the screen with the row inside), it stands
+    // clear of the row, which reaches past a narrow selection (on the left,
+    // of the widest row there is, so it stands the same for every session).
+    if y < ry + rh && ry < y + h {
+        if x < sel.0 { x = x.min(rx.min(sel.0 + sel.2 + 1 - action_panel_dims(&CAPTURE_ACTIONS).0) - PANEL_OFFSET - w); }
+        else if x < rx + rw { x = rx + rw + PANEL_OFFSET; }
     }
     (x.max(bx), y)
 }
 
-/// The action row's top left: under the selection, right-aligned with it;
-/// above it when the monitor ends below, left-aligned when the row would
-/// run off the monitor's left.
-pub(super) fn action_panel_origin(bounds: Rect4, sel: Rect4, actions: &[Action]) -> (i32, i32) {
-    let (bx, by, _, bh) = bounds;
+/// The action row's rectangle before a column moves it over.
+fn row_alone(bounds: Rect4, sel: Rect4, actions: &[Action]) -> Rect4 {
+    let (bx, by, bw, bh) = bounds;
     let (w, h) = action_panel_dims(actions);
     let under = sel.1 + sel.3 + PANEL_OFFSET;
-    let y = if under + h > by + bh { sel.1 - h - PANEL_OFFSET } else { under };
+    let inside = row_inside(bounds, sel, h);
+    let (inner_right, inner_foot) = inner_edges(bounds, sel);
+    let y = if inside { inner_foot - h } else if under + h > by + bh { sel.1 - h - PANEL_OFFSET } else { under };
     // Its right edge on the frame line (one pixel outside the picture), or
-    // its left edge on the left one.
-    let x = if sel.0 + sel.2 - w < bx { sel.0 - 1 } else { sel.0 + sel.2 + 1 - w };
-    (x.max(bx), y.max(by))
+    // its left edge on the left one; with the column's where that stands
+    // inside.
+    let x = if sel.0 + sel.2 - w < bx { sel.0 - 1 }
+            else if inside || column_inside(bounds, sel, PANEL_BTN + 2 * PANEL_PAD) { inner_right - w }
+            else { sel.0 + sel.2 + 1 - w };
+    (x.min(bx + bw - w).max(bx), y.max(by), w, h)
+}
+
+/// The action row's top left: under the selection, right-aligned with it;
+/// above it when the monitor ends below, inside it at its foot when there is
+/// room for neither; left-aligned when the row would run off the monitor's
+/// left. A column standing inside has the row at its left where the two
+/// would meet.
+pub(super) fn action_panel_origin(bounds: Rect4, sel: Rect4, actions: &[Action]) -> (i32, i32) {
+    let (mut x, y, w, h) = row_alone(bounds, sel, actions);
+    // Picking a region to record shows no column.
+    let slots: &[ToolSlot] = if actions.contains(&Action::Record) { &PICKER_SLOTS } else { &EDITOR_SLOTS };
+    let (cw, ch) = tool_panel_dims(slots);
+    if actions != RECORD_ACTIONS && column_inside(bounds, sel, cw) {
+        let (cx, cy) = tool_panel_origin(slots, bounds, sel);
+        if y < cy + ch && cy < y + h { x = x.min(cx - PANEL_OFFSET - w); }
+    }
+    (x.max(bounds.0), y)
+}
+
+/// How far down a flyout spanning `(x, w)` beside a tool at `mid` may reach:
+/// over the row where that lies under it, else the monitor's foot.
+pub(super) fn flyout_foot(bounds: Rect4, sel: Rect4, actions: &[Action], (x, w): (i32, i32), mid: i32) -> i32 {
+    let (rx, ry) = action_panel_origin(bounds, sel, actions);
+    let (rw, rh) = action_panel_dims(actions);
+    let under = row_inside(bounds, sel, rh) && ry >= mid && x < rx + rw && rx < x + w;
+    if under { ry - PANEL_OFFSET } else { bounds.1 + bounds.3 }
 }
 
 /// The `i`th button of a column whose top left is `origin`; each group
@@ -293,6 +366,7 @@ pub(super) fn action_at(origin: (i32, i32), p: (i32, i32), actions: &[Action]) -
 /// What a column button's tip says. A `[Key]` is drawn as a key.
 pub(super) fn slot_tip(slot: ToolSlot) -> &'static str {
     let t = match slot {
+        ToolSlot::Move => return "Move marks [S]",
         ToolSlot::Ink => return "Color and size",
         ToolSlot::Undo => return "Undo [Ctrl]+[Z]",
         ToolSlot::Redo => return "Redo [Ctrl]+[Y]",
@@ -385,10 +459,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_session_shows_its_tools_with_the_ink_slot_undo_and_redo_last() {
+    fn each_session_shows_move_its_tools_and_the_ink_slot_undo_and_redo_last() {
         for set in [ToolSet::Picker, ToolSet::Editor, ToolSet::Video] {
             let slots = set.slots();
-            let tools = tool_count(slots);
+            assert_eq!(slots[0], ToolSlot::Move, "{set:?}");
+            let tools = 1 + tool_count(slots);
             assert_eq!(&slots[tools..], &[ToolSlot::Ink, ToolSlot::Undo, ToolSlot::Redo], "{set:?}");
             // Every button's middle hit-tests back to it.
             for i in 0..slots.len() {
@@ -406,12 +481,12 @@ mod tests {
             assert_eq!(ink.1 - (last_tool.1 + last_tool.3), 13, "1 + 5 + 1 + 5 + 1 between the groups");
         }
         // The board's sizes: 6 px of glass, 30 px buttons 1 px apart.
-        assert_eq!(tool_panel_dims(&EDITOR_SLOTS), (42, 543));
-        assert_eq!(tool_panel_dims(ToolSet::Picker.slots()), (42, 512));
-        assert_eq!(tool_panel_dims(ToolSet::Video.slots()), (42, 419));
+        assert_eq!(tool_panel_dims(&EDITOR_SLOTS), (42, 574));
+        assert_eq!(tool_panel_dims(ToolSet::Picker.slots()), (42, 543));
+        assert_eq!(tool_panel_dims(ToolSet::Video.slots()), (42, 450));
         assert_eq!(slot_rect(&EDITOR_SLOTS, (0, 0), 1), (6, 37, 30, 30));
-        // Pen to Ellipse, then Marker after the first separator.
-        assert_eq!(slot_rect(&EDITOR_SLOTS, (0, 0), 5).1, 6 + 5 * 31 + 12);
+        // Move and Pen to Ellipse, then Marker after the first separator.
+        assert_eq!(slot_rect(&EDITOR_SLOTS, (0, 0), 6).1, 6 + 6 * 31 + 12);
         assert!(ToolSet::Editor.has(Tool::Crop) && !ToolSet::Picker.has(Tool::Crop));
         for t in [Tool::Spotlight, Tool::Magnify, Tool::Crop, Tool::Highlight] {
             assert!(!ToolSet::Video.has(t), "{t:?}");
@@ -421,6 +496,7 @@ mod tests {
 
     #[test]
     fn every_tool_tip_names_the_key_that_picks_it() {
+        assert!(slot_tip(ToolSlot::Move).ends_with("[S]") && Tool::from_key('s').is_none(), "S is Move's alone");
         for t in Tool::ALL {
             let tip = slot_tip(ToolSlot::Tool(t));
             let key = tip.rsplit('[').next().and_then(|k| k.chars().next()).unwrap();
@@ -462,6 +538,64 @@ mod tests {
         let tall = (1800, 100, 100, 700);
         let (tx, ty) = tool_panel_origin(&EDITOR_SLOTS, screen, tall);
         assert_eq!((tx, ty + ch), (1800 - cw - PANEL_OFFSET, 801));
+    }
+
+    /// The whole screen, or all of it but the taskbar, captured: the column
+    /// and the row stand together at its bottom right, the column over the
+    /// row's end, right edges level, 14 px apart, never one on each side of
+    /// the screen; on a screen too short for that, side by side.
+    #[test]
+    fn a_full_screen_captures_panels_stand_together() {
+        // The 4K screen at 150 % in logical pixels, and it less its taskbar.
+        let screen = (0, 0, 2560, 1440);
+        for sel in [screen, (0, 0, 2560, 1392), (-200, -100, 3000, 1700)] {
+            for (slots, actions) in [(&PICKER_SLOTS[..], &CAPTURE_ACTIONS[..]), (&EDITOR_SLOTS[..], &LOCKED_ACTIONS[..])] {
+                let ((cw, ch), (rw, rh)) = (tool_panel_dims(slots), action_panel_dims(actions));
+                let (cx, cy) = tool_panel_origin(slots, screen, sel);
+                let (rx, ry) = action_panel_origin(screen, sel, actions);
+                let foot = (sel.1 + sel.3).min(1440) - PANEL_OFFSET;
+                assert_eq!((rx + rw, ry + rh), (2560 - PANEL_OFFSET, foot), "{sel:?}");
+                assert_eq!((cx + cw, cy + ch), (2560 - PANEL_OFFSET, ry - PANEL_OFFSET), "{sel:?}");
+                // A flyout over the row ends over it.
+                assert_eq!(flyout_foot(screen, sel, actions, (cx - 300, 260), cy + ch / 2), ry - PANEL_OFFSET);
+            }
+            let short = (0, 0, 1280, 580);
+            let ((cw, ch), (rw, rh)) = (tool_panel_dims(&PICKER_SLOTS), action_panel_dims(&CAPTURE_ACTIONS));
+            let ((cx, cy), (rx, ry)) = (tool_panel_origin(&PICKER_SLOTS, short, short), action_panel_origin(short, short, &CAPTURE_ACTIONS));
+            assert_eq!((cx + cw, rx + rw), (1280 - PANEL_OFFSET, cx - PANEL_OFFSET), "side by side");
+            assert_eq!((cy + ch, ry + rh), (580 - PANEL_OFFSET, 580 - PANEL_OFFSET), "feet level");
+            // Picking a region to record: the row alone in the corner.
+            let (rx, _) = action_panel_origin(screen, sel, &RECORD_ACTIONS);
+            assert_eq!(rx + action_panel_dims(&RECORD_ACTIONS).0, 2560 - PANEL_OFFSET);
+        }
+    }
+
+    /// On every selection of a screen, the panels are on it whole and never
+    /// meet, and where one stands inside it is level with the other or just
+    /// over or under it.
+    #[test]
+    fn the_panels_never_meet_and_never_part() {
+        for screen in [(0, 0, 1920, 1080), (0, 0, 2560, 1440), (-1080, 0, 1080, 1920)] {
+            let (sx, sy, sw, sh) = screen;
+            let steps = |n: i32| [0, n / 40, n / 8, n / 3, n / 2, n - n / 8, n - n / 40, n];
+            for (x0, x1) in steps(sw).into_iter().flat_map(|a| steps(sw).map(|b| (a, b))).filter(|(a, b)| b - a >= 40) {
+                for (y0, y1) in steps(sh).into_iter().flat_map(|a| steps(sh).map(|b| (a, b))).filter(|(a, b)| b - a >= 40) {
+                    let sel = (sx + x0, sy + y0, x1 - x0, y1 - y0);
+                    let ((cw, ch), (rw, rh)) = (tool_panel_dims(&PICKER_SLOTS), action_panel_dims(&CAPTURE_ACTIONS));
+                    let (cx, cy) = tool_panel_origin(&PICKER_SLOTS, screen, sel);
+                    let (rx, ry) = action_panel_origin(screen, sel, &CAPTURE_ACTIONS);
+                    for (x, y, w, h) in [(cx, cy, cw, ch), (rx, ry, rw, rh)] {
+                        assert!(x >= sx && y >= sy && x + w <= sx + sw && y + h <= sy + sh, "off screen: {sel:?} on {screen:?}");
+                    }
+                    let apart = cx + cw <= rx || rx + rw <= cx || cy + ch <= ry || ry + rh <= cy;
+                    assert!(apart, "column ({cx}, {cy}) meets the row ({rx}, {ry}) for {sel:?} on {screen:?}");
+                    if column_inside(screen, sel, cw) || row_inside(screen, sel, rh) {
+                        let gap_y = (ry - (cy + ch)).max(cy - (ry + rh)).max(0);
+                        assert!(gap_y <= 2 * PANEL_OFFSET, "parted: {sel:?} on {screen:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

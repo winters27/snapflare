@@ -25,6 +25,7 @@ use snapflare_core::pixels::{mix, PixelWriter, Pixels};
 use snapflare_core::text::ui::{self, Curve, Style, Weight};
 use snapflare_core::AppSettings;
 
+use crate::firstrun_motion;
 use crate::look::icon::{self, Icon};
 use crate::look::paint::{self as lp, BoxSpec, Mask, Rgba, Sprite};
 use crate::look::widgets::{self, Key as WKey, Sprites, State as WState};
@@ -62,7 +63,12 @@ pub enum FirstRunOutcome {
 
 /// What can be pointed at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Hit { Close, Skip, Primary, Step(u8), Change, HoldKey, HoldChange, SystemPage, OpenFolder }
+pub(crate) enum Hit {
+    Close, Skip, Primary, Step(u8),
+    /// The capture chord's keycaps, which do what its Change does.
+    Keys,
+    Change, HoldKey, HoldChange, SystemPage, OpenFolder,
+}
 
 /// Everything drawn, apart from the window.
 pub(crate) struct State {
@@ -113,9 +119,15 @@ pub(crate) fn hits(st: &State) -> Vec<(Hit, (i32, i32, i32, i32))> {
         if (i as u8) < st.step { v.push((Hit::Step(i as u8), r.1)); }
     }
     match st.step {
-        0 => if let Some(r) = step1_button(st) { v.push((Hit::SystemPage, r)); },
+        0 => {
+            v.extend(step1_keys(st).into_iter().map(|(_, r)| (Hit::Keys, r)));
+            let (change, page) = step1_buttons(st);
+            v.push((Hit::Change, change));
+            if let Some(r) = page { v.push((Hit::SystemPage, r)); }
+        }
         1 => {
-            let (_, change) = step2_keys(st);
+            let (caps, change) = step2_keys(st);
+            v.extend(caps.into_iter().map(|(_, r)| (Hit::Keys, r)));
             v.push((Hit::Change, change));
             let (key, ch) = hold_rects(st);
             v.push((Hit::HoldKey, key));
@@ -128,8 +140,8 @@ pub(crate) fn hits(st: &State) -> Vec<(Hit, (i32, i32, i32, i32))> {
 }
 
 /// What Tab steps through, in reading order: the step's own controls, the
-/// past steps' labels, Skip, the primary. The hold keycap and its Change do
-/// one thing, so only Change is a stop.
+/// past steps' labels, Skip, the primary. Keycaps and their Change do one
+/// thing, so only Change is a stop.
 pub(crate) fn tab_order(st: &State) -> Vec<Hit> {
     let all: Vec<Hit> = hits(st).into_iter().map(|(h, _)| h).collect();
     let content = all.iter().copied().filter(|h| matches!(h, Hit::Change | Hit::HoldChange | Hit::SystemPage | Hit::OpenFolder));
@@ -171,6 +183,13 @@ fn hit_at(st: &State, p: (i32, i32)) -> Option<Hit> {
     hits(st).into_iter().rev().find(|(_, r)| p.0 >= r.0 && p.0 < r.0 + r.2 && p.1 >= r.1 && p.1 < r.1 + r.3).map(|(h, _)| h)
 }
 
+/// What letting the button go at `p` does: what it was pressed on, if it is
+/// still there. A click acts as it ends, so a window it closes is gone only
+/// after the whole click, and none of it reaches whatever is underneath.
+fn released(st: &State, pressed: Option<Hit>, p: (i32, i32)) -> Option<Hit> {
+    pressed.filter(|h| hit_at(st, p) == Some(*h))
+}
+
 // ── geometry ────────────────────────────────────────────────────────────────
 
 fn primary_label(step: u8) -> &'static str { match step { 0 => "Get started", 1 => "Next", _ => "Done" } }
@@ -201,18 +220,30 @@ fn step_labels() -> [(&'static str, (i32, i32, i32, i32)); 3] {
     ]
 }
 
-/// Step 1's button beside a taken key's explanation, when it helps.
-fn step1_button(st: &State) -> Option<(i32, i32, i32, i32)> {
-    if !(st.takes && st.plain_print_screen()) { return None; }
-    let page = st.system_page?;
-    let w = crate::settings_form::layout::ghost_w(page.button);
-    Some(((W - w) / 2, LOWER_Y + 76 + 16 + 26, w, 30))
+/// The capture shortcut listens for its new keys.
+fn listening_shortcut(st: &State) -> bool { st.listening == Some(Target::Shortcut(HotkeyAction::Capture)) }
+
+/// Step 1's button that changes the shortcut where it is first seen.
+fn step1_change_word(st: &State) -> &'static str { if listening_shortcut(st) { "Cancel" } else { "Change shortcut" } }
+
+/// Step 1's buttons, centered: Change shortcut (as wide while it says
+/// Cancel), and the system's page beside a taken key's explanation, when it
+/// helps.
+fn step1_buttons(st: &State) -> ((i32, i32, i32, i32), Option<(i32, i32, i32, i32)>) {
+    use crate::settings_form::layout::ghost_w;
+    let page = st.system_page.filter(|_| st.takes && st.plain_print_screen() && !listening_shortcut(st)).map(|p| ghost_w(p.button));
+    let w = ghost_w("Change shortcut");
+    let mut x = (W - w - page.map_or(0, |p| p + 8)) / 2;
+    let y = LOWER_Y + 76 + 46;
+    let change = (x, y, w, 30);
+    x += w + 8;
+    (change, page.map(|w| (x, y, w, 30)))
 }
 
 /// Step 2: the chord's dark keycaps and Change, centered.
 fn step2_keys(st: &State) -> (Vec<(String, (i32, i32, i32, i32))>, (i32, i32, i32, i32)) {
     // While listening the caps say so, as Settings' rows do.
-    let words = if st.listening == Some(Target::Shortcut(HotkeyAction::Capture)) { vec!["Press keys".to_owned()] } else { chord(&st.settings) };
+    let words = if listening_shortcut(st) { vec!["Press keys".to_owned()] } else { chord(&st.settings) };
     let ks = Style::new(12.0, Weight::Medium);
     let widths: Vec<i32> = words.iter().map(|w| ui::width(w, ks).ceil() as i32 + 18).collect();
     let caps_w: i32 = widths.iter().sum::<i32>() + 4 * (widths.len() as i32 - 1);
@@ -226,7 +257,7 @@ fn step2_keys(st: &State) -> (Vec<(String, (i32, i32, i32, i32))>, (i32, i32, i3
 }
 
 fn change_word(st: &State) -> &'static str {
-    if st.listening == Some(Target::Shortcut(HotkeyAction::Capture)) { "Cancel" } else { "Change" }
+    if listening_shortcut(st) { "Cancel" } else { "Change" }
 }
 
 /// Step 2's hold line: its keycap and Change.
@@ -288,10 +319,10 @@ pub(crate) fn step1_line(st: &State) -> (String, String, u32) {
     // The key couldn't be registered and no cause is known: saying "Press
     // it" would be wrong. A known cause above says more.
     if st.refused {
-        return ("Another app or Windows has this shortcut. Pick another in the next step.".into(), String::new(), warn);
+        return ("Another app or Windows has this shortcut. Pick another.".into(), String::new(), warn);
     }
     if st.settings.hotkey_for(HotkeyAction::Capture).is_none() {
-        return ("Set a capture shortcut in the next step.".into(), String::new(), text::SUBLINE);
+        return ("Pick a shortcut to capture with.".into(), String::new(), text::SUBLINE);
     }
     ("Press ".into(), format!("{words}|to take your first capture"), text::SUBLINE)
 }
@@ -320,6 +351,52 @@ pub struct FirstRunView {
     found_rival: Option<&'static str>,
     /// The window was made transparent for the acrylic glass.
     glass: bool,
+    /// What the left button went down on.
+    pressed: Option<Hit>,
+    /// The way in, or one step giving way to the next, while it runs.
+    motion: Option<Motion>,
+}
+
+/// Welcome on its way between two pictures.
+struct Motion {
+    since: std::time::Instant,
+    kind: Moving,
+    /// The presented frame it starts from: the lit empty window, or the last step.
+    from: Vec<u32>,
+    /// The step as it ends, drawn at the first frame after anything in it
+    /// changed.
+    to: Option<Vec<u32>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Moving { Intro, Step }
+
+impl Motion {
+    fn over(&self, now: std::time::Instant) -> bool {
+        let whole = match self.kind { Moving::Intro => firstrun_motion::INTRO, Moving::Step => firstrun_motion::STEP };
+        now.saturating_duration_since(self.since) >= whole
+    }
+}
+
+/// Where the parts of the way in lie, in device rows at `s`.
+fn intro_rows(s: f32) -> firstrun_motion::Rows {
+    let row = |y: i32| snapflare_core::dpi::to_device(y as f32, s) as usize;
+    firstrun_motion::Rows { hero: row(FRAME.1 - 26), lower: row(LOWER_Y - 8), footer: row(footer_buttons(0).0 .1 - 3) }
+}
+
+/// The base layer, and `st`'s step over it unless the window is empty, as
+/// presented (premultiplied for the glass) into `frame`, `fw` px a row.
+fn paint(frame: &mut [u32], fw: usize, base: &[u32], st: Option<&State>, cache: &mut Sprites, s: f32, glass: bool) {
+    frame.copy_from_slice(base);
+    let mut faces = (Vec::new(), Vec::new());
+    if let Some(st) = st {
+        let fh = frame.len() / fw.max(1);
+        let mut dev = Pixels::new(frame, fw, fh);
+        draw(&mut snapflare_core::pixels::Scaled::at(&mut dev, s, (0, 0), (W, H)), st, cache);
+        faces = present_faces(st);
+    }
+    let faces = crate::look::glass::Faces { opaque: &faces.0, dense: &faces.1 };
+    crate::look::glass::present_at(frame, fw, crate::look::current().glass().opacity, glass, faces, s);
 }
 
 impl FirstRunView {
@@ -355,9 +432,10 @@ impl FirstRunView {
         };
         let mut view = FirstRunView {
             window, dpi, base_scale: dpi.s, surface, st, cache: Sprites::default(), base: crate::resources::Kept::new(base_layer(dpi.s)), scratch: None, mods: ModifiersState::empty(),
-            cursor: (0, 0), outcome: Default::default(), found_rival: rival, glass,
+            cursor: (0, 0), outcome: Default::default(), found_rival: rival, glass, pressed: None, motion: None,
         };
         view.recheck();
+        view.start_motion(Moving::Intro);
         view.redraw();
         crate::reveal::uncloak(&view.window);
         Ok(view)
@@ -367,12 +445,45 @@ impl FirstRunView {
 
     pub fn take_outcomes(&mut self) -> Vec<FirstRunOutcome> { self.outcome.drain(..).collect() }
 
+    /// Brought to the front: Snapflare was started again while it shows.
+    pub fn focus(&self) { self.window.focus_window(); }
+
+    /// When the way in (or from step to step) next moves.
+    pub fn next_frame_change(&self, now: std::time::Instant) -> Option<std::time::Instant> {
+        self.motion.as_ref().map(|_| now + firstrun_motion::FRAME)
+    }
+
+    /// The loop's pass: the motion's next frame.
+    pub fn tick(&self) {
+        if self.motion.is_some() { self.window.request_redraw(); }
+    }
+
+    /// What is drawn changed.
+    fn repaint(&mut self) {
+        if let Some(m) = self.motion.as_mut() { m.to = None; }
+        self.window.request_redraw();
+    }
+
+    /// Starts moving from what shows now (the empty window for the way in),
+    /// unless Windows' animations are off.
+    fn start_motion(&mut self, kind: Moving) {
+        self.motion = None;
+        let (phys, design, s) = (self.window.inner_size(), self.dpi.device(), self.dpi.s);
+        if !crate::look::busy::animations_on() || s != self.base_scale || (phys.width, phys.height) != (design.width, design.height) { return; }
+        self.cache.set_scale(s);
+        let (w, h) = (design.width as usize, design.height as usize);
+        let mut from = vec![0u32; w * h];
+        let st = (kind == Moving::Step).then_some(&self.st);
+        paint(&mut from, w, self.base.get(|| base_layer(s)), st, &mut self.cache, s, self.glass);
+        self.motion = Some(Motion { since: std::time::Instant::now(), kind, from, to: None });
+    }
+
     /// The settings as the tray now has them (a key just bound shows).
     pub fn adopt_settings(&mut self, s: &AppSettings) {
         if *s == self.st.settings { return; }
         self.st.settings = s.clone();
         self.recheck();
-        self.window.request_redraw();
+        self.repaint();
     }
 
     /// The listening session as the tray has it.
@@ -380,12 +491,12 @@ impl FirstRunView {
         if (target, &message) == (self.st.listening, &self.st.listen_message) { return; }
         self.st.listening = target;
         self.st.listen_message = message;
-        self.window.request_redraw();
+        self.repaint();
     }
 
     /// The capture shortcut was refused (or is fine again).
     pub fn set_refused(&mut self, refused: bool) {
-        if refused != self.st.refused { self.st.refused = refused; self.window.request_redraw(); }
+        if refused != self.st.refused { self.st.refused = refused; self.repaint(); }
     }
 
     /// Who wants the capture key, looked at again (on focus, after a change).
@@ -400,7 +511,7 @@ impl FirstRunView {
         if rival == self.found_rival { return; }
         self.found_rival = rival;
         self.recheck();
-        self.window.request_redraw();
+        self.repaint();
     }
 
     pub fn handle_event(&mut self, event: WindowEvent) {
@@ -408,7 +519,7 @@ impl FirstRunView {
         self.dpi.on_event(&self.window, &event);
         match event {
             WindowEvent::CloseRequested => self.close(),
-            WindowEvent::Focused(true) => { self.recheck(); self.window.request_redraw(); }
+            WindowEvent::Focused(true) => { self.recheck(); self.repaint(); }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
             WindowEvent::CursorLeft { .. } => self.set_hover(None),
             WindowEvent::CursorMoved { position, .. } => {
@@ -418,15 +529,24 @@ impl FirstRunView {
             }
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Left, .. } => {
                 self.st.focus_visible = false;
-                match hit_at(&self.st, self.cursor) {
-                    Some(h) => self.activate(h),
-                    None => {
-                        if self.st.listening.is_some() { self.outcome.push_back(FirstRunOutcome::StopListening); }
-                        let _ = self.window.drag_window();
-                    }
+                self.motion = None;
+                self.pressed = hit_at(&self.st, self.cursor);
+                if self.pressed.is_none() {
+                    if self.st.listening.is_some() { self.outcome.push_back(FirstRunOutcome::StopListening); }
+                    let _ = self.window.drag_window();
                 }
+                self.repaint();
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => self.on_key(event.logical_key),
+            WindowEvent::MouseInput { state: ElementState::Released, button: MouseButton::Left, .. } => {
+                if let Some(h) = released(&self.st, self.pressed.take(), self.cursor) { self.activate(h); }
+            }
+            // A held key acts once: its repeats would go on into whatever
+            // has the keyboard once Welcome closes.
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed && !event.repeat => {
+                self.motion = None;
+                self.repaint();
+                self.on_key(event.logical_key);
+            }
             ref ev @ WindowEvent::Resized(_) if crate::resources::minimizes(ev) => {
                 use crate::resources::Resource as _;
                 self.trim(crate::resources::Trim::Hidden);
@@ -439,7 +559,7 @@ impl FirstRunView {
 
     fn set_hover(&mut self, h: Option<Hit>) {
         self.window.set_cursor(if h.is_some() { CursorIcon::Pointer } else { CursorIcon::Default });
-        if h != self.st.hover { self.st.hover = h; self.window.request_redraw(); }
+        if h != self.st.hover { self.st.hover = h; self.repaint(); }
     }
 
     fn close(&mut self) {
@@ -452,10 +572,11 @@ impl FirstRunView {
         // A refusal kept from an ended session goes with any step change.
         else { self.st.listen_message = None; }
         self.outcome.push_back(FirstRunOutcome::StepChanged);
+        self.start_motion(Moving::Step);
         self.st.step = step.min(2);
         self.st.focus = None;
         self.st.hover = hit_at(&self.st, self.cursor);
-        self.window.request_redraw();
+        self.repaint();
     }
 
     fn activate(&mut self, h: Hit) {
@@ -464,7 +585,7 @@ impl FirstRunView {
             Hit::Close | Hit::Skip => self.close(),
             Hit::Primary => if self.st.step >= 2 { self.close() } else { self.go(self.st.step + 1) },
             Hit::Step(s) => self.go(s),
-            Hit::Change => {
+            Hit::Change | Hit::Keys => {
                 let t = Target::Shortcut(HotkeyAction::Capture);
                 self.outcome.push_back(if self.st.listening == Some(t) { FirstRunOutcome::StopListening } else { FirstRunOutcome::Listen(t) });
             }
@@ -475,7 +596,7 @@ impl FirstRunView {
             Hit::SystemPage => self.outcome.push_back(FirstRunOutcome::OpenSystemPage),
             Hit::OpenFolder => self.outcome.push_back(FirstRunOutcome::OpenFolder),
         }
-        self.window.request_redraw();
+        self.repaint();
     }
 
     /// Keys with no session listening (the tray hands a session its keys
@@ -488,7 +609,7 @@ impl FirstRunView {
             KeyDo::Focus(h) => {
                 self.st.focus = Some(h);
                 self.st.focus_visible = true;
-                self.window.request_redraw();
+                self.repaint();
             }
             KeyDo::Nothing => {}
         }
@@ -511,23 +632,44 @@ impl FirstRunView {
         let design = self.dpi.device();
         let (dw, dh) = (design.width as usize, design.height as usize);
         let base = self.base.get(|| base_layer(s));
+        let now = std::time::Instant::now();
+        // It ends as it runs out, or with the size it was drawn at.
+        if self.motion.as_ref().is_some_and(|m| m.over(now) || (fw, fh) != (dw, dh) || m.from.len() != fw * fh) { self.motion = None; }
+        if let Some(m) = self.motion.as_mut() {
+            let (st, cache, glass) = (&self.st, &mut self.cache, self.glass);
+            let to = m.to.get_or_insert_with(|| {
+                let mut to = vec![0u32; fw * fh];
+                paint(&mut to, fw, base, Some(st), cache, s, glass);
+                to
+            });
+            let t = now.saturating_duration_since(m.since);
+            match m.kind {
+                Moving::Intro => {
+                    let mut pane = [TINT];
+                    crate::look::glass::present_at(&mut pane, 1, crate::look::current().glass().opacity, glass, Default::default(), s);
+                    firstrun_motion::intro_frame(&mut frame, fw, firstrun_motion::intro_at(t), pane[0], &m.from, to, intro_rows(s), s);
+                }
+                Moving::Step => firstrun_motion::step_frame(&mut frame, firstrun_motion::step_at(t), &m.from, to),
+            }
+            let _ = frame.present();
+            return;
+        }
         if (fw, fh) == (dw, dh) {
             self.scratch = None;
-            frame.copy_from_slice(base);
-            let mut dev = Pixels::new(&mut frame, fw, fh);
-            draw(&mut snapflare_core::pixels::Scaled::at(&mut dev, s, (0, 0), (W, H)), &self.st, &mut self.cache);
-        } else {
-            // Any other size (a scale change before the window is resized
-            // back, a window manager's say): the design, clipped, on its
-            // own dark, never an undrawn buffer.
-            // One scratch frame, kept while the size stays odd.
-            let full = self.scratch.get_or_insert_with(Vec::new);
-            full.clear();
-            full.extend_from_slice(base);
-            let mut dev = Pixels::new(full, dw, dh);
-            draw(&mut snapflare_core::pixels::Scaled::at(&mut dev, s, (0, 0), (W, H)), &self.st, &mut self.cache);
-            copy_clipped(full, (dw, dh), &mut frame, fw, fh);
+            paint(&mut frame, fw, base, Some(&self.st), &mut self.cache, s, self.glass);
+            let _ = frame.present();
+            return;
         }
+        // Any other size (a scale change before the window is resized
+        // back, a window manager's say): the design, clipped, on its
+        // own dark, never an undrawn buffer.
+        // One scratch frame, kept while the size stays odd.
+        let full = self.scratch.get_or_insert_with(Vec::new);
+        full.clear();
+        full.extend_from_slice(base);
+        let mut dev = Pixels::new(full, dw, dh);
+        draw(&mut snapflare_core::pixels::Scaled::at(&mut dev, s, (0, 0), (W, H)), &self.st, &mut self.cache);
+        copy_clipped(full, (dw, dh), &mut frame, fw, fh);
         let (opaque, dense) = present_faces(&self.st);
         let faces = crate::look::glass::Faces { opaque: &opaque, dense: &dense };
         crate::look::glass::present_at(&mut frame, fw, crate::look::current().glass().opacity, self.glass, faces, s);
@@ -546,7 +688,9 @@ fn present_faces(st: &State) -> (Vec<crate::look::glass::Opaque>, Vec<crate::loo
     let mut opaque = vec![face(footer_buttons(st.step).0, CONTROL)];
     let tile = match st.step {
         0 => {
-            opaque.extend(step1_button(st).map(|r| face(r, CONTROL)));
+            let (change, page) = step1_buttons(st);
+            opaque.push(face(change, CONTROL));
+            opaque.extend(page.map(|r| face(r, CONTROL)));
             None
         }
         1 => {
@@ -580,7 +724,8 @@ impl crate::resources::Resource for FirstRunView {
     fn bytes(&self) -> usize {
         let d = self.dpi.device();
         let base = if self.base.is_kept() { (d.width * d.height) as usize * 4 } else { 0 };
-        self.cache.bytes() + self.surface.bytes() + base + self.scratch.as_ref().map_or(0, |s| s.capacity() * 4)
+        let moving = self.motion.as_ref().map_or(0, |m| (m.from.len() + m.to.as_ref().map_or(0, Vec::len)) * 4);
+        self.cache.bytes() + self.surface.bytes() + base + moving + self.scratch.as_ref().map_or(0, |s| s.capacity() * 4)
     }
 
     /// Minimized, its sprites, base layer, scratch frame and surface go;
@@ -590,6 +735,7 @@ impl crate::resources::Resource for FirstRunView {
         self.cache = Sprites::default();
         self.base.free();
         self.scratch = None;
+        self.motion = None;
         self.surface.free();
         crate::resources::Trimmed::Freed(freed)
     }
@@ -874,7 +1020,7 @@ fn light_key(out: &mut dyn PixelWriter, x: i32, y: i32, w: i32, h: i32, label: &
 /// Step 1's light keys: each word and its rect, centered on one baseline,
 /// modifiers a size smaller.
 fn step1_keys(st: &State) -> Vec<(String, (i32, i32, i32, i32))> {
-    let words = chord(&st.settings);
+    let words = if listening_shortcut(st) { vec!["Press keys".to_owned()] } else { chord(&st.settings) };
     let sizes: Vec<(i32, i32)> = words.iter().map(|w| {
         if is_modifier_word(w) { ((ui::width(w, Style::new(12.0, Weight::SemiBold)).ceil() as i32 + 34).max(64), 60) }
         else { ((ui::width(w, Style::new(13.0, Weight::SemiBold)).ceil() as i32 + 44).max(86), 76) }
@@ -892,10 +1038,17 @@ fn step1(out: &mut dyn PixelWriter, st: &State, cache: &mut Sprites, look: Look)
     // The chord as light keys, modifiers a size smaller, centered.
     for (w, r) in step1_keys(st) {
         light_key(out, r.0, r.1, r.2, r.3, &w, !is_modifier_word(&w));
+        if listening_shortcut(st) { ring(out, r, 3, 16.0); }
     }
-    let (a, b, color) = step1_line(st);
     let s = Style::new(14.0, Weight::Regular);
-    let line_top = LOWER_Y + 76 + 16;
+    let line_top = LOWER_Y + 76 + 14;
+    // Why the last keys were refused, while it listens and after; else, while
+    // it listens, what to do; else what the shortcut is for.
+    let (a, b, color) = match &st.listen_message {
+        Some(m) => (m.clone(), String::new(), look.scheme.warn()),
+        None if listening_shortcut(st) => ("Press the keys you want. Esc keeps the ones you have.".into(), String::new(), text::SUBLINE),
+        None => step1_line(st),
+    };
     if b.is_empty() {
         centered_line(out, line_top, &a, s, color);
     } else {
@@ -909,11 +1062,29 @@ fn step1(out: &mut dyn PixelWriter, st: &State, cache: &mut Sprites, look: Look)
         x += ui::width(" ", s);
         put(out, x, line_top, rest, s, text::SUBLINE);
     }
-    if let Some(r) = step1_button(st) {
+    let (change, page) = step1_buttons(st);
+    ghost(out, cache, look, change, step1_change_word(st), matches!(st.hover, Some(Hit::Change | Hit::Keys)));
+    if let Some(r) = page {
         let page = st.system_page.expect("a button only with a page");
         ghost(out, cache, look, r, page.button, st.hover == Some(Hit::SystemPage));
-    } else {
-        centered_line(out, 548, tray_hint_line(st), Style::new(12.5, Weight::Regular), text::SUBLINE);
+    }
+    // A quiet line of the footer's, midway between the step labels and Skip
+    // and on their line: another matter than the shortcut above it. The last
+    // step says it whole.
+    let (last, skip) = (step_labels()[2].1, footer_buttons(0).1.expect("step 1 has Skip"));
+    let (from, to) = (last.0 + last.2, skip.0 + 14);
+    let (line, ts) = (tray_short_line(st), Style::new(12.0, Weight::Regular));
+    let x = (from as f32 + ((to - from) as f32 - ui::width(line, ts)) / 2.0).round();
+    put(out, x, last.1, line, ts, text::CAPTION);
+}
+
+/// Where Snapflare is, for someone who skips the rest.
+fn tray_short_line(st: &State) -> &'static str {
+    match std::env::consts::OS {
+        "windows" => "Snapflare lives in your tray, behind the ^ arrow.",
+        "macos" => "Snapflare lives in the menu bar at the top right.",
+        _ if st.wayland => "Your desktop decides the final capture key.",
+        _ => "Snapflare lives in your tray.",
     }
 }
 
@@ -953,7 +1124,7 @@ fn step2(out: &mut dyn PixelWriter, st: &State, cache: &mut Sprites, look: Look)
     if listening_key {
         if let (Some(f), Some(l)) = (caps.first(), caps.last()) { ring(out, (f.1 .0, f.1 .1, l.1 .0 + l.1 .2 - f.1 .0, 26), 3, 7.0); }
     }
-    ghost(out, cache, look, change, change_word(st), st.hover == Some(Hit::Change));
+    ghost(out, cache, look, change, change_word(st), matches!(st.hover, Some(Hit::Change | Hit::Keys)));
     // The hold line.
     let (key, ch) = hold_rects(st);
     let ss = Style::new(12.5, Weight::Regular);
@@ -1118,8 +1289,9 @@ mod tests {
             crate::look::fingerprint(&buf)
         }).collect();
         // Retaken 2026-11-29 for the white button's new edge (clean silver turning spectral
-        // at the top right corner); the base layer is unchanged.
-        assert_eq!((crate::look::fingerprint(&base), got), (18032046326500936314u64, vec![6270551556450675357u64, 9540627754371696964, 8785827925889574312]), "Welcome's pixels changed");
+        // at the top right corner); the base layer is unchanged. Step 1 again the same day, for
+        // its Change shortcut button and the tray line in the footer.
+        assert_eq!((crate::look::fingerprint(&base), got), (18032046326500936314u64, vec![7833566220082457751u64, 9540627754371696964, 8785827925889574312]), "Welcome's pixels changed");
     }
 
     /// Every step, hovered and focused, at 150 % (Brandon's) and 175 % (a
@@ -1201,6 +1373,35 @@ mod tests {
         assert_eq!(key_do(&focused, &named(NamedKey::Enter), false), KeyDo::Activate(Hit::HoldChange));
     }
 
+    /// A click acts where it ends, so the window a click closes is not gone
+    /// before the click is over (what is underneath got the rest of it).
+    #[test]
+    fn a_click_acts_as_the_button_goes_up_on_the_same_control() {
+        let st = state(0);
+        let skip = footer_buttons(0).1.unwrap();
+        let on = (skip.0 + 5, skip.1 + 5);
+        assert_eq!(released(&st, Some(Hit::Skip), on), Some(Hit::Skip));
+        assert_eq!(released(&st, Some(Hit::Skip), (300, 60)), None, "moved off before letting go");
+        assert_eq!(released(&st, None, on), None, "pressed elsewhere");
+    }
+
+    /// The shortcut can be changed on the very first step: its keycaps and
+    /// its button, and both say it listens.
+    #[test]
+    fn the_first_step_changes_the_shortcut() {
+        let mut st = state(0);
+        assert_eq!(step1_change_word(&st), "Change shortcut");
+        let (key, change) = (step1_keys(&st)[0].1, step1_buttons(&st).0);
+        assert_eq!(hit_at(&st, (key.0 + 10, key.1 + 10)), Some(Hit::Keys));
+        assert_eq!(hit_at(&st, (change.0 + 10, change.1 + 10)), Some(Hit::Change));
+        assert_eq!(tab_order(&st)[0], Hit::Change);
+        assert_eq!(tab_order(&st).iter().filter(|h| matches!(h, Hit::Change | Hit::Keys)).count(), 1, "one stop");
+        st.listening = Some(Target::Shortcut(HotkeyAction::Capture));
+        assert_eq!(step1_change_word(&st), "Cancel");
+        assert_eq!(step1_keys(&st)[0].0, "Press keys");
+        assert_eq!(step1_buttons(&st).0, change, "the button stays where it is");
+    }
+
     /// While a Welcome session listens, its keys go to the session first:
     /// the window never sees Esc as Skip then.
     #[test]
@@ -1225,10 +1426,7 @@ mod tests {
             assert!(step1_line(&rival).0.starts_with("Greenshot also wants Print Screen"));
             let taken = State { refused: true, takes: true, ..state(0) };
             assert!(step1_line(&taken).0.starts_with("Windows opens the Snipping Tool"));
-            assert_eq!(step1_button(&taken).is_some(), taken.system_page.is_some());
-            // Step 2's card names the cause; nothing there says "next step".
-            let card = State { step: 1, ..taken };
-            assert!(!step1_line(&card).0.contains("next step"));
+            assert_eq!(step1_buttons(&taken).1.is_some(), taken.system_page.is_some());
         }
     }
 
@@ -1238,12 +1436,12 @@ mod tests {
         assert_eq!(step1_line(&st).0, "Press ");
         st.takes = true;
         assert!(step1_line(&st).0.starts_with("Windows opens the Snipping Tool"));
-        assert_eq!(step1_button(&st).is_some(), st.system_page.is_some());
+        assert_eq!(step1_buttons(&st).1.is_some(), st.system_page.is_some());
         st.rival = Some("ShareX");
         assert!(step1_line(&st).0.contains("Windows and ShareX"));
         st.takes = false;
         assert!(step1_line(&st).0.starts_with("ShareX also wants"));
-        assert!(step1_button(&st).is_none(), "nothing to open for a rival tool");
+        assert!(step1_buttons(&st).1.is_none(), "nothing to open for a rival tool");
     }
 
     #[test]
@@ -1284,6 +1482,8 @@ mod tests {
             let (opaque, _) = present_faces(&st);
             for (h, r) in hits(&st) {
                 let faced = matches!(h, Hit::Primary | Hit::Change | Hit::HoldKey | Hit::HoldChange | Hit::SystemPage | Hit::OpenFolder);
+                // Step 2's dark caps too; step 1's light ones are bright enough by themselves.
+                let faced = faced || (h == Hit::Keys && step == 1);
                 assert_eq!(opaque.iter().any(|f| (f.0, f.1, f.2, f.3) == r), faced, "step {step}: {h:?}");
             }
         }
@@ -1304,7 +1504,15 @@ mod tests {
             listening.listen_message = Some("Ctrl+Shift+R is already Record".into());
             let mut hover = state(0);
             hover.hover = Some(Hit::Primary);
-            [("welcome-1", state(0)), ("welcome-1-taken", taken), ("welcome-1-hover", hover), ("welcome-2", state(1)),
+            let mut first = state(0);
+            first.listening = Some(Target::Shortcut(HotkeyAction::Capture));
+            let refused = State { listen_message: Some("Ctrl+Shift+R is already Record".into()), listening: first.listening, ..state(0) };
+            let mut chord = state(0);
+            chord.settings.set_hotkey_for(HotkeyAction::Capture, Some(snapflare_core::Hotkey {
+                modifiers: snapflare_core::Modifiers::CONTROL | snapflare_core::Modifiers::SHIFT, virtual_key: 0x53,
+            }));
+            [("welcome-1", state(0)), ("welcome-1-taken", taken), ("welcome-1-hover", hover), ("welcome-1-listening", first),
+             ("welcome-1-refused", refused), ("welcome-1-chord", chord), ("welcome-2", state(1)),
              ("welcome-2-listening", listening), ("welcome-3", state(2))]
         };
         // At 100 %, and at Brandon's 150 % and 200 % for the polish pass.
@@ -1330,6 +1538,29 @@ mod tests {
                 crate::look::glass::preview_faces_at(&mut buf, dw as usize, st.look().glass().opacity, 0x363636, faces, s);
                 save(&buf, format!("{name}{suffix}-shown.png"));
             }
+        }
+        // The way in at 150 %, over the same dark sheet, and what one frame costs.
+        let s = 1.5f32;
+        let (dw, dh) = (snapflare_core::dpi::to_device(W as f32, s) as usize, snapflare_core::dpi::to_device(H as f32, s) as usize);
+        let (base, st) = (base_layer(s), state(0));
+        let mut cache = Sprites::default();
+        cache.set_scale(s);
+        let (mut under, mut to, mut out) = (vec![0u32; dw * dh], vec![0u32; dw * dh], vec![0u32; dw * dh]);
+        paint(&mut under, dw, &base, None, &mut cache, s, true);
+        paint(&mut to, dw, &base, Some(&st), &mut cache, s, true);
+        let mut pane = [TINT];
+        crate::look::glass::present_at(&mut pane, 1, crate::look::current().glass().opacity, true, Default::default(), s);
+        for ms in [0u64, 100, 200, 350, 500, 650, 800, 1000, 1350] {
+            let t0 = std::time::Instant::now();
+            firstrun_motion::intro_frame(&mut out, dw, firstrun_motion::intro_at(std::time::Duration::from_millis(ms)), pane[0], &under, &to, intro_rows(s), s);
+            println!("{ms} ms: drawn in {:?}", t0.elapsed());
+            let img = image::RgbImage::from_fn(dw as u32, dh as u32, |x, y| {
+                let p = out[y as usize * dw + x as usize];
+                let k = 255 - (p >> 24);
+                let ch = |sh: u32| (((p >> sh) & 0xFF) + 0x36 * k / 255).min(255) as u8;
+                image::Rgb([ch(16), ch(8), ch(0)])
+            });
+            img.save(dir.join(format!("welcome-in-{ms:04}.png"))).unwrap();
         }
     }
 }

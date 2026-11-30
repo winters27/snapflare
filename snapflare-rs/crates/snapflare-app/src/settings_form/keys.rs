@@ -7,7 +7,6 @@
 
 use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
 
-use snapflare_core::settings::vk_label;
 use snapflare_core::Modifiers as HkMods;
 
 /// Keys that come in one unbroken run of virtual-key numbers, in the order
@@ -56,7 +55,7 @@ const SINGLES: &[(KeyCode, u32)] = &[
     (KeyCode::BracketRight, 0xDD),
     (KeyCode::Quote, 0xDE),
     (KeyCode::IntlBackslash, 0xE2),
-    // Whitespace and editing keys (they need a modifier to be bound).
+    // Whitespace and editing keys.
     (KeyCode::Space, 0x20),
     (KeyCode::Tab, 0x09),
     (KeyCode::Enter, 0x0D),
@@ -148,14 +147,6 @@ pub(super) fn mods_state_to_hk(state: ModifiersState) -> HkMods {
     .into_iter()
     .filter(|(held, _)| *held)
     .fold(HkMods::empty(), |acc, (_, flag)| acc | flag)
-}
-
-/// What the listening box says when a typing key was pressed without a
-/// modifier that stops it typing: what to hold, in one instruction.
-pub(crate) fn typing_key_hint(vk: u32) -> String {
-    let key = vk_label(vk).map(str::to_owned).unwrap_or_else(|| format!("(0x{vk:02X})"));
-    let hold = if cfg!(target_os = "macos") { "Cmd or Ctrl" } else { "Ctrl, Alt or Win" };
-    format!("Hold {hold} with {key}")
 }
 
 /// The Win32 virtual key of a key winit couldn't name, from the scancode
@@ -289,12 +280,5 @@ mod tests {
         assert_eq!(vk_of(PhysicalKey::Code(KeyCode::Escape)), Some(0x1B));
         assert_eq!(vk_of(PhysicalKey::Code(KeyCode::KeyQ)), Some(0x51));
         assert_eq!(vk_of(PhysicalKey::Code(KeyCode::CapsLock)), None);
-    }
-
-    #[test]
-    fn the_typing_hint_names_the_key() {
-        let hint = typing_key_hint(0x41);
-        assert!(hint.starts_with("Hold ") && hint.ends_with(" with A"), "{hint}");
-        assert!(typing_key_hint(0xFE).ends_with("(0xFE)"));
     }
 }

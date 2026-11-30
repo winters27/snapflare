@@ -176,7 +176,8 @@ impl Overlay {
         // Copies, taken before the window's pixels are borrowed below.
         let (hot, cooling, tip_up) = (self.hot, self.cooling, self.tip_shown());
         let column_look = ColumnLook {
-            active: self.armed.then_some(self.tool),
+            active: (self.armed && !self.select.on).then_some(self.tool),
+            moving: self.select.on,
             ink: self.ink_slot(),
             can_undo: self.history.can_undo(),
             can_redo: self.history.can_redo(),
@@ -199,6 +200,18 @@ impl Overlay {
             let (cw, ch) = super::panels::tool_panel_dims(slots);
             (o.0, o.1, cw, ch)
         });
+
+        // The panels, from the moment a region is picked. TEXT and QR read
+        // and close, so they show none. A flash runs through them once as
+        // they come up.
+        let ready = self.state == State::Ready;
+        let editing = matches!(self.state, State::Ready | State::Inking | State::Resizing | State::Typing | State::Moving);
+        let panels = panel_space.filter(|_| editing && read_look.is_none() && !self.plain);
+        self.panels_since = panels.and(self.panels_since.or_else(|| Some(Instant::now())));
+        // And through the capture type bar, once it is on screen (before its
+        // first frame is, nobody sees it).
+        self.bar_since = dock.as_ref().filter(|_| self.shown).and(self.bar_since.or_else(|| Some(Instant::now())));
+        let (flash, bar_flash) = (super::flash::running(self.panels_since), super::flash::running(self.bar_since));
 
         if let Err(e) = self.surface.resize(w, h) {
             snapflare_core::log!("snapflare: the overlay's framebuffer could not be resized: {e}");
@@ -337,17 +350,21 @@ impl Overlay {
         let mut scaled_chrome;
         let ch: &mut dyn PixelWriter = if ui == 1.0 { &mut c } else { scaled_chrome = Scaled::new(&mut c, ui); &mut scaled_chrome };
 
-        // The panels, from the moment a region is picked. TEXT and QR read
-        // and close, so they show none.
-        let ready = self.state == State::Ready;
-        let editing = matches!(self.state, State::Ready | State::Inking | State::Resizing | State::Typing | State::Moving);
-        if let Some((sel, bounds)) = panel_space.filter(|_| editing && read_look.is_none()) {
+        if let Some((sel, bounds)) = panels {
             // Record mode is the selection alone: no column, just the bar.
             let lit = |b: PanelHot| super::hover::hover_level_of(hot, cooling, b);
             if self.mode != Mode::Record {
                 draw_tool_panel(&mut *ch, slots, bounds, sel, column_look, |i| lit(PanelHot::Slot(i)));
             }
             draw_action_panel(&mut *ch, bounds, sel, actions, !editor, |i| lit(PanelHot::Action(i)));
+            if let Some(t) = flash {
+                use super::panels::{action_panel_dims, action_panel_origin, tool_panel_dims, tool_panel_origin};
+                let of = |(x, y): (i32, i32), (w, h): (i32, i32)| (x, y, w, h);
+                let column = (self.mode != Mode::Record).then(|| of(tool_panel_origin(slots, bounds, sel), tool_panel_dims(slots)));
+                let row = of(action_panel_origin(bounds, sel, actions), action_panel_dims(actions));
+                if let Some(r) = column { super::flash::draw(&mut *ch, r, super::flash::Way::Down, t); }
+                super::flash::draw(&mut *ch, row, super::flash::row_way(row, column), t);
+            }
             if let Some(f) = &flyout { draw_flyout(&mut *ch, f); }
         }
 
@@ -357,6 +374,7 @@ impl Overlay {
         if let (Some(dock), Some(anim)) = (&dock, &dock_anim) {
             let over = dock.chips.iter().find(|(_, r)| rect_contains(*r, cp)).map(|(m, _)| *m);
             draw_dock(&mut *ch, dock, pick_mode, over, anim);
+            if let Some(t) = bar_flash { super::flash::draw(&mut *ch, dock.rect, super::flash::Way::Right, t); }
         }
 
         // The eyedropper's loupe; else the magnifier, while an edge is being
@@ -453,6 +471,8 @@ impl Overlay {
             snapflare_core::stages::mark("on_screen");
             // On screen from now: the dock's sweep starts here.
             self.hover.dock_since = Some(Instant::now());
+            // The flash starts here too.
+            self.bar_since = dock.as_ref().map(|_| Instant::now());
         }
         if let Some(times) = self.frame_times.as_mut() {
             let ms = |d: Duration| d.as_secs_f32() * 1000.0;
@@ -468,7 +488,9 @@ impl Overlay {
         // Nothing else arms one: a tip coming up or a notice going are
         // `next_frame_change`'s (`timed_look`).
         let sliding = (self.flyout.is_some() && self.flyout_since.elapsed() < FLYOUT_OPEN) || self.hover_easing();
-        let animating = gliding || (ready && self.selection.is_some() && sliding);
+        // The flash too, at rest; drawing over it lets it run on.
+        let bar_running = super::flash::running(self.bar_since).is_some();
+        let animating = gliding || bar_running || (ready && self.selection.is_some() && (sliding || flash.is_some()));
         self.anim_due = self.frame_at.filter(|_| animating).map(|t| t + ANIM_FRAME / 2);
     }
 }

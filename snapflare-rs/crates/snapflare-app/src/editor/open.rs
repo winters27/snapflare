@@ -298,6 +298,8 @@ impl Overlay {
             cooling: None,
             confirm: None,
             opened_at: Instant::now(),
+            panels_since: None,
+            bar_since: None,
             timed_drawn: super::hover::TimedLook::default(),
             ink_tool: if super::flyout::has_colors(tool) { tool } else { Tool::Pen },
             anim_due: None,

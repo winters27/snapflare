@@ -208,9 +208,9 @@ impl Overlay {
         b
     }
 
-    /// The dock's animation step now: only Tab's press moves; the opening
-    /// sweep, the mode name's decode and the cursor's blink are gone (Spectral:
-    /// no decorative light or motion on the capture screen), the cursor lit.
+    /// The dock's own animation step now: only Tab's press moves; the old
+    /// opening sweep, the mode name's decode and the cursor's blink are gone,
+    /// the cursor lit. The flash of grain as it comes up is apart (`flash`).
     pub(super) fn dock_frame(&self) -> DockFrame {
         DockFrame {
             sweep: None,
@@ -459,7 +459,7 @@ impl Overlay {
                 if rect_contains(pic, self.pointer) { return Some(edge_cursor(self.edge_at(crop))); }
             }
         }
-        Some(if self.armed && self.pointer_in_selection() && self.ink_to_grab().is_none() {
+        Some(if self.armed && self.pointer_in_selection() {
             CursorIcon::Crosshair
         } else {
             CursorIcon::Move
@@ -484,9 +484,6 @@ impl Overlay {
             let edge = if self.mode.locked() { Edge::None } else { self.edge_at(sel) };
             if edge != Edge::None {
                 edge_cursor(edge)
-            } else if self.ink_to_grab().is_some() {
-                // A press here moves the mark under it.
-                CursorIcon::Move
             } else if !self.is_editor() || self.pointer_in_selection() {
                 // A locked selection has no edges to take. In the editor
                 // window the canvas around the picture moves the window.

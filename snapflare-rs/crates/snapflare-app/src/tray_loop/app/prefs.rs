@@ -141,8 +141,17 @@ impl TrayApp {
     /// binding one means pressing it, and that press must reach the
     /// listener instead of starting a capture. Back on as soon as it ends.
     pub(super) fn sync_hotkeys_with_settings(&mut self) {
+        // A shortcut that is a bare typing key is off while the editor is
+        // open: its tools and its text use those keys.
+        let typing_off = self.overlay.is_some();
+        let typing_changed = typing_off != self.typing_keys_off
+            && snapflare_core::settings::without_typing_shortcuts(&self.settings) != self.settings;
+        self.typing_keys_off = typing_off;
         let want_off = self.listen.session.is_some();
-        if want_off == self.hotkeys_held_off { return; }
+        if want_off == self.hotkeys_held_off {
+            if typing_changed && !want_off { self.register_hotkeys(); }
+            return;
+        }
         self.hotkeys_held_off = want_off;
         if want_off {
             #[cfg(not(target_os = "windows"))]
@@ -321,8 +330,9 @@ impl TrayApp {
     /// backend it can be refused outright), so say so where they look.
     #[cfg(not(target_os = "windows"))]
     pub(super) fn register_hotkeys(&mut self) {
+        let settings = self.registered_settings();
         let Some(hk) = self.hotkeys.as_mut() else { return };
-        let refused = apply_hotkeys(hk, &self.settings);
+        let refused = apply_hotkeys(hk, &settings);
         self.show_refused(refused);
     }
 
@@ -330,7 +340,12 @@ impl TrayApp {
     /// (`hotkeys_answered`).
     #[cfg(target_os = "windows")]
     pub(crate) fn register_hotkeys(&mut self) {
-        if let Some(s) = &self.signals { s.send(bindings_cmd(&self.settings)); }
+        if let Some(s) = &self.signals { s.send(bindings_cmd(&self.registered_settings())); }
+    }
+
+    /// The settings whose shortcuts are registered now.
+    fn registered_settings(&self) -> AppSettings {
+        if self.typing_keys_off { snapflare_core::settings::without_typing_shortcuts(&self.settings) } else { self.settings.clone() }
     }
 
     /// The signals thread's answer to the bindings. The first is start-up's:

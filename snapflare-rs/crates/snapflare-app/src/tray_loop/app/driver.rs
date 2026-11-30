@@ -52,7 +52,8 @@ impl TrayApp {
         // copy that ended first never answered.
         match self.open_first.take() {
             Some(snapflare_core::run::RequestKind::Settings) => self.show_settings(loop_target),
-            Some(snapflare_core::run::RequestKind::Capture) => self.capture(),
+            // A first run opens Welcome, never a capture under it.
+            Some(snapflare_core::run::RequestKind::Capture) if !self.first_run => self.capture(),
             _ => {}
         }
         // An update handed off last time whose version never started.
@@ -135,6 +136,7 @@ impl TrayApp {
         self.tick_rings();
         if let Some(v) = self.convert_video_view.as_mut() { v.tick(); }
         if let Some(v) = self.convert_image_view.as_mut() { v.tick(); }
+        if let Some(v) = &self.firstrun_view { v.tick(); }
         // The daily check, a finished check, the update run.
         self.poll_updates(loop_target);
         // Last, over what this pass opened and closed: whether the app is
@@ -273,6 +275,7 @@ impl TrayApp {
             (WindowKind::VideoConverter, self.convert_video_view.as_ref().and_then(|v| v.next_frame_change(now))),
             (WindowKind::ScrollHud, self.scroll_hud.as_ref().and_then(|h| h.next_frame_change(now))),
             (WindowKind::ClickRings, self.rings_frame_at(now)),
+            (WindowKind::Welcome, self.firstrun_view.as_ref().and_then(|v| v.next_frame_change(now))),
         ];
         for (kind, at) in frames { self.schedule.set(Deadline::WindowFrame(kind), at); }
         let listening = self.listen.session.as_ref().and_then(crate::rebind::Session::deadline);
@@ -361,7 +364,8 @@ impl TrayApp {
     /// Settings. A capture asked in the first seconds after start-up is
     /// dropped: two launches that close together are a login starting the
     /// app twice, not a wish for a screenshot, and a dimmed full-screen
-    /// capture is no way to greet a new desktop. While quitting, a launch
+    /// capture is no way to greet a new desktop. One asked while Welcome is
+    /// up brings Welcome to the front instead. While quitting, a launch
     /// cancels the quit before "Quit now" and is then acted on; after it,
     /// nothing is.
     #[cfg(target_os = "windows")]
@@ -374,7 +378,17 @@ impl TrayApp {
             RequestKind::Capture if self.started_at.elapsed() < STARTUP_CAPTURE_GRACE => {
                 log!("snapflare: a second launch's capture right after start-up was dropped");
             }
-            RequestKind::Capture => self.capture(),
+            // Welcome up, or only just closed: the launch meant the app, and
+            // a frozen dimmed desktop over or right after Welcome reads as
+            // Skip having started a capture.
+            RequestKind::Capture if welcome_takes_launch(self.firstrun_view.is_some(), self.welcome_closed.map(|t| t.elapsed())) => {
+                log!("snapflare: a second launch's capture during Welcome was dropped");
+                if let Some(v) = &self.firstrun_view { v.focus(); }
+            }
+            RequestKind::Capture => {
+                log!("snapflare: a second launch captures");
+                self.capture()
+            }
             RequestKind::Settings => self.show_settings(loop_target),
             RequestKind::SignIn | RequestKind::Relaunched | RequestKind::Mark { .. } => {}
         }
@@ -546,6 +560,16 @@ mod tests {
         assert_eq!(app.countdown, None);
         assert_eq!(app.schedule.at(Deadline::Countdown), None);
         assert!(app.grab.is_none());
+    }
+
+    /// Starting Snapflare again while Welcome is up, or just as it closes,
+    /// opens no capture over or after it; later it does.
+    #[test]
+    fn a_second_launch_around_welcome_captures_nothing() {
+        assert!(welcome_takes_launch(true, None));
+        assert!(welcome_takes_launch(false, Some(ms(300))));
+        assert!(!welcome_takes_launch(false, Some(ms(2500))));
+        assert!(!welcome_takes_launch(false, None), "no Welcome this run");
     }
 
     /// A release that found the clipboard held by another app waits for

@@ -733,6 +733,11 @@ impl TrayApp {
                     let mut next = self.settings.clone();
                     next.set_hotkey_for(a, Some(hk));
                     self.store_patch(snapflare_core::settings_store::diff(&self.settings, &next));
+                    // A typing key now gone from typing is said in its row.
+                    let owner = self.listen.session.as_ref().map(|s| (s.owner, s.target));
+                    if let (Some((owner, target)), Some(note)) = (owner, rebind::typing_note(hk)) {
+                        self.listen.left = Some((owner, target, note));
+                    }
                     self.end_listening();
                     break;
                 }

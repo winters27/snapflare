@@ -20,7 +20,7 @@ use super::flyout::{
 };
 use super::paint::word;
 use super::geometry::{crop, rect_contains, Rect4};
-use super::panels::{slot_rect, tool_panel_dims, tool_panel_origin, ToolSlot};
+use super::panels::{flyout_foot, slot_rect, tool_panel_dims, tool_panel_origin, ToolSlot};
 use super::*;
 
 /// How far beside a word a Highlight press still takes it.
@@ -35,6 +35,24 @@ const FLYOUT_SNAP: i32 = 8;
 /// miss reads as slightly off (the 3 px the live polish pass found).
 fn level_with_column(y: i32, top: i32, foot: i32, (lo, hi): (i32, i32)) -> i32 {
     [top, foot].into_iter().find(|&e| (y - e).abs() <= FLYOUT_SNAP && (lo..=hi).contains(&e)).unwrap_or(y)
+}
+
+/// Where a flyout `w` wide hangs off the column at `col` (`col_w` wide) on a
+/// monitor spanning `(left, width)`: its left edge, and whether that is the
+/// column's right. On the side away from the selection (`right`) where it
+/// fits, else the other side, so it is never off the screen: with the whole
+/// screen captured the column stands at the screen's edge and its flyouts
+/// opened past it (Brandon 2026-11-29). With room on neither, against the
+/// monitor's edge on the roomier one.
+pub(super) fn flyout_side(col: i32, col_w: i32, w: i32, (left, width): (i32, i32), right: bool) -> (i32, bool) {
+    let (on_left, on_right) = (col - FLYOUT_GAP - w, col + col_w + FLYOUT_GAP);
+    let (fits_left, fits_right) = (on_left >= left, on_right + w <= left + width);
+    let side = match (fits_left, fits_right) {
+        (true, true) => right,
+        (false, false) => left + width - (col + col_w) >= col - left,
+        (_, fits) => fits,
+    };
+    if side { (on_right.min(left + width - w).max(left), true) } else { (on_left.max(left), false) }
 }
 
 /// What a press on the ink slot does.
@@ -79,7 +97,8 @@ impl Overlay {
         if !self.tool_set().has(t) { return; }
         // In the editor window the tools toggle: the one in hand, picked
         // again, goes down, and the picture moves the window again.
-        if self.is_editor() && self.armed && t == self.tool {
+        // (Not while marks are moved: then it is how drawing goes on.)
+        if self.is_editor() && self.armed && t == self.tool && !self.select.on {
             self.put_tool_down();
             return;
         }
@@ -181,10 +200,10 @@ impl Overlay {
         let (_, button_y, _, button_h) = slot_rect(slots, origin, index);
         let layout = flyout_layout(tool);
         let (w, h) = (layout.w, layout.h);
-        let on_right = origin.0 >= sel.0 + sel.2;
-        let x = if on_right { origin.0 + tool_panel_dims(slots).0 + FLYOUT_GAP } else { origin.0 - FLYOUT_GAP - w };
+        let (x, on_right) = flyout_side(origin.0, tool_panel_dims(slots).0, w, (bounds.0, bounds.2), origin.0 >= sel.0 + sel.2);
         let mid = button_y + button_h / 2;
-        let (lo, hi) = (bounds.1, (bounds.1 + bounds.3 - h).max(bounds.1));
+        let foot = flyout_foot(bounds, sel, self.actions(), (x, w), mid);
+        let (lo, hi) = (bounds.1, (foot - h).max(bounds.1));
         let y = level_with_column((mid - h / 2).clamp(lo, hi), origin.1, origin.1 + tool_panel_dims(slots).1 - h, (lo, hi));
         Some(((x, y, w, h), on_right, mid - y))
     }
@@ -568,6 +587,26 @@ impl Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every place the column can stand, each flyout whole on its monitor.
+    #[test]
+    fn a_flyout_is_always_on_its_own_monitor() {
+        let screen = (2560, 2560);
+        // Beside a selection: the side away from it.
+        assert_eq!(flyout_side(4000, 42, 256, screen, true), (4048, true));
+        assert_eq!(flyout_side(3000, 42, 256, screen, false), (3000 - 6 - 256, false));
+        // The whole screen captured: the column at the left edge, its flyout
+        // to the right of it, not past the edge.
+        assert_eq!(flyout_side(2560, 42, 256, screen, false), (2608, true));
+        // The column fits at the right edge but a flyout does not.
+        assert_eq!(flyout_side(5078, 42, 256, screen, true), (5078 - 6 - 256, false));
+        for right in [true, false] {
+            for col in 2560..=5078 {
+                let (x, _) = flyout_side(col, 42, 256, screen, right);
+                assert!(x >= 2560 && x + 256 <= 5120, "column at {col}: flyout at {x}");
+            }
+        }
+    }
 
     #[test]
     fn the_ink_slot_picks_up_toggles_or_rests() {

@@ -71,8 +71,10 @@ pub(super) struct InkSlot {
 /// What the column shows besides its layout.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ColumnLook {
-    /// The tool in hand (none while no tool is).
+    /// The tool in hand (none while no tool is, nor while marks are moved).
     pub active: Option<Tool>,
+    /// Marks are moved (select mode): Move is lit.
+    pub moving: bool,
     pub ink: InkSlot,
     pub can_undo: bool,
     pub can_redo: bool,
@@ -104,6 +106,10 @@ pub(super) fn draw_tool_panel(c: &mut dyn PixelWriter, slots: &[ToolSlot], bound
         let r = slot_rect(slots, origin, i);
         let hot = hover(i);
         match *slot {
+            ToolSlot::Move => {
+                glass::tool_button(c, r, look.moving, hot);
+                glass::icon(c, icon_box(r), IconKind::Move, glass::icon_ink(look.moving, hot, true), None);
+            }
             ToolSlot::Tool(t) => {
                 let picked = look.active == Some(t);
                 glass::tool_button(c, r, picked, hot);
@@ -942,7 +948,7 @@ mod tests {
     }
 
     fn column_look(active: Option<Tool>) -> ColumnLook {
-        ColumnLook { active, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: false }
+        ColumnLook { active, moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: false }
     }
 
     /// The brightest pixel inside `r`, by its green channel.
@@ -956,18 +962,25 @@ mod tests {
         let (screen, sel) = ((0, 0, 900, 900), (300, 150, 300, 300));
         let draw = |active: Option<Tool>, hover: f32| {
             let mut px = vec![0x10_10_10u32; w * h];
-            draw_tool_panel(&mut Canvas::new(&mut px, w, h), &EDITOR_SLOTS, screen, sel, column_look(active), |i| if i == 2 { hover } else { 0.0 });
+            draw_tool_panel(&mut Canvas::new(&mut px, w, h), &EDITOR_SLOTS, screen, sel, column_look(active), |i| if i == 3 { hover } else { 0.0 });
             px
         };
         let origin = tool_panel_origin(&EDITOR_SLOTS, screen, sel);
-        let pen = slot_rect(&EDITOR_SLOTS, origin, 0);
-        let arrow = slot_rect(&EDITOR_SLOTS, origin, 2);
+        let pen = slot_rect(&EDITOR_SLOTS, origin, 1);
+        let arrow = slot_rect(&EDITOR_SLOTS, origin, 3);
         // A corner of the button, clear of its icon.
         let corner = |r: Rect4| (r.0 + 3, r.1 + 3, 3, 3);
         let none = draw(None, 0.0);
         let held = draw(Some(Tool::Pen), 0.0);
         assert!(brightest(&none, w, corner(pen)) < 0x30, "nothing in hand: glass only");
         assert!(brightest(&held, w, corner(pen)) > 0xE0, "the tool in hand is white");
+        // Moving marks: Move is white, and no tool is.
+        let mut px = vec![0x10_10_10u32; w * h];
+        let moving = ColumnLook { moving: true, ..column_look(None) };
+        draw_tool_panel(&mut Canvas::new(&mut px, w, h), &EDITOR_SLOTS, screen, sel, moving, |_| 0.0);
+        let mover = slot_rect(&EDITOR_SLOTS, origin, 0);
+        assert!(brightest(&px, w, corner(mover)) > 0xE0 && brightest(&px, w, corner(pen)) < 0x30, "Move is lit alone");
+        assert!(brightest(&held, w, corner(mover)) < 0x30, "and dark with a tool in hand");
         let hot = draw(None, 1.0);
         let (rest_face, hot_face) = (brightest(&none, w, corner(arrow)), brightest(&hot, w, corner(arrow)));
         // A quiet lift (Spectral: a hovered tool never outshines the one in hand).
@@ -985,7 +998,7 @@ mod tests {
             let mut px = vec![0u32; w * h];
             let look = ColumnLook { ink: InkSlot { color: 0x00_FF_00_00, live }, ..column_look(None) };
             draw_tool_panel(&mut Canvas::new(&mut px, w, h), &EDITOR_SLOTS, screen, sel, look, |_| 0.0);
-            let ink = slot_rect(&EDITOR_SLOTS, tool_panel_origin(&EDITOR_SLOTS, screen, sel), tool_count(&EDITOR_SLOTS));
+            let ink = slot_rect(&EDITOR_SLOTS, tool_panel_origin(&EDITOR_SLOTS, screen, sel), 1 + tool_count(&EDITOR_SLOTS));
             px[(ink.1 + 15) as usize * w + (ink.0 + 15) as usize]
         };
         assert_eq!(middle(true) >> 16 & 0xFF, 0xFF, "the color itself");
@@ -1186,7 +1199,7 @@ mod tests {
         let mut px = vec![KEY; w * h];
         for y in pic.1..pic.1 + pic.3 { for x in pic.0..pic.0 + pic.2 { px[y as usize * w + x as usize] = 0x00_5A_78_A0; } }
         let mut c = Canvas::keyed(&mut px, w, h, KEY);
-        let look = ColumnLook { active: Some(Tool::Step), ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: true, shadow: false };
+        let look = ColumnLook { active: Some(Tool::Step), moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: true, shadow: false };
         draw_tool_panel(&mut c, &EDITOR_SLOTS, screen, pic, look, |i| if i == 3 { 1.0 } else { 0.0 });
         draw_action_panel(&mut c, screen, pic, &CAPTURE_ACTIONS, false, |i| if i == 3 { 1.0 } else { 0.0 });
         draw_tooltip(&mut c, screen, "Copy [Ctrl] + [C]  //  hold [Shift] to copy its text", 520, 700, false);

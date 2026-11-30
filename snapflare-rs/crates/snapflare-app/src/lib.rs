@@ -21,6 +21,7 @@ mod dialog;
 mod editor;
 mod file_dialog;
 mod firstrun_form;
+mod firstrun_motion;
 #[cfg(target_os = "windows")]
 mod foreground;
 mod icons;

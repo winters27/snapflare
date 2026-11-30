@@ -180,33 +180,6 @@ pub fn hit_test_topmost(annotations: &[Annotation], p: Point2) -> Option<usize> 
     topmost(false).or_else(|| topmost(true))
 }
 
-/// Whether a press at `p` with a drawing tool in hand takes `a` to move it
-/// rather than starting a new mark. As [`hit_test`], except that a mark
-/// filling an area (blur, spotlight, lens) is taken only by its edge, so a
-/// stroke can still start inside one.
-pub fn grab_test(a: &Annotation, p: Point2) -> bool {
-    use AnnotationKind as K;
-    match &a.kind {
-        K::Pixelate { start, end, .. } | K::Spotlight { start, end } => near_box_outline(*start, *end, p, HIT_SLOP),
-        K::Magnify { stroke, center, edge, .. } => {
-            let r = crate::annotation::magnify_radius(*center, *edge);
-            (dist(p, *center) - r).abs() <= reach(stroke.thickness)
-        }
-        _ => hit_test(a, p),
-    }
-}
-
-/// The mark a press at `p` with a drawing tool takes: the last drawn one
-/// [`grab_test`] accepts, a spotlight only where nothing else is.
-pub fn grab_topmost(annotations: &[Annotation], p: Point2) -> Option<usize> {
-    let topmost = |want_spotlight: bool| {
-        annotations.iter().rposition(|a| {
-            matches!(a.kind, AnnotationKind::Spotlight { .. }) == want_spotlight && grab_test(a, p)
-        })
-    };
-    topmost(false).or_else(|| topmost(true))
-}
-
 /// The smallest box around `points`, with `pad` added on every side. No
 /// points give an empty box at the origin.
 fn span(points: &[Point2], pad: f32) -> Rect {
@@ -415,24 +388,6 @@ mod tests {
         assert!(hit_test(&blur, pt(35.0, 25.0)));
         assert!(hit_test(&blur, pt(64.0, 25.0)), "within slop of its edge");
         assert!(!hit_test(&blur, pt(90.0, 25.0)));
-    }
-
-    #[test]
-    fn a_tool_in_hand_takes_areas_by_their_edge_and_the_rest_as_clicked() {
-        let mut blur = Annotation::pixelate(pt(10.0, 10.0));
-        blur.extend(pt(60.0, 40.0));
-        assert!(!grab_test(&blur, pt(35.0, 25.0)), "inside a blur a new stroke starts");
-        assert!(grab_test(&blur, pt(60.0, 25.0)), "its edge takes it");
-        let mut lens = Annotation::magnify(ink(), pt(100.0, 100.0), 2);
-        lens.extend(pt(140.0, 100.0));
-        assert!(!grab_test(&lens, pt(100.0, 100.0)), "inside a lens a new stroke starts");
-        assert!(grab_test(&lens, pt(140.0, 100.0)), "its ring takes it");
-        let label = Annotation::text(Rgba::RED, pt(200.0, 200.0), "move me");
-        let arrow = dragged(Annotation::arrow, pt(0.0, 300.0), pt(100.0, 300.0));
-        let marks = [blur, lens, label, arrow];
-        assert_eq!(grab_topmost(&marks, pt(205.0, 205.0)), Some(2), "text anywhere in its box");
-        assert_eq!(grab_topmost(&marks, pt(50.0, 300.0)), Some(3), "an arrow on its shaft");
-        assert_eq!(grab_topmost(&marks, pt(35.0, 25.0)), None);
     }
 
     #[test]

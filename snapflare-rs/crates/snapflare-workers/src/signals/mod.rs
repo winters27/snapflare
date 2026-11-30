@@ -491,6 +491,12 @@ fn command(cmd: SignalsCmd, timer: Option<HANDLE>) {
             send(SignalsEvent::Trial { gen, hotkey, free });
         }
         SignalsCmd::Listen(session) => with_state(|s| s.listen = session),
+        SignalsCmd::ClaimRawKeys => with_state(|s| {
+            let Some(hwnd) = s.message.filter(|_| s.raw_running) else { return };
+            if let Err(e) = raw_keys::listen(hwnd) {
+                log!("signals: raw keyboard input not taken back ({e}); keys are heard by RegisterHotKey only");
+            }
+        }),
         SignalsCmd::UpdateDue(due) => {
             let Some(timer) = timer else { return };
             match due {
@@ -585,14 +591,16 @@ mod tests {
 
         fn start_with(extras: Extras) -> Running { Running::start_full(extras, false) }
 
-        fn start_full(extras: Extras, clipboard: bool) -> Running {
+        fn start_full(extras: Extras, clipboard: bool) -> Running { Running::start_opts(extras, clipboard, false) }
+
+        fn start_opts(extras: Extras, clipboard: bool, raw_input: bool) -> Running {
             let (cmd_tx, cmd_rx) = std::sync::mpsc::channel();
             let signals = Signals::new(cmd_tx).unwrap();
             let shared = signals.thread_side();
             let (tx, events) = waking_channel(&Waker::new());
             let (ready_tx, ready_rx) = std::sync::mpsc::channel();
             let thread = std::thread::spawn(move || {
-                let options = Options { raw_input: false, clipboard, esc: ODD_ESC };
+                let options = Options { raw_input, clipboard, esc: ODD_ESC };
                 serve(cmd_rx, shared, tx, options, extras, |m, b| {
                     let raw = |h: Option<HWND>| h.map_or(0, |h| h.0 as isize);
                     let _ = ready_tx.send((raw(m), raw(b)));
@@ -805,6 +813,38 @@ mod tests {
         assert!(r.events.try_recv().is_err(), "no event for other files");
         drop(r);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Which window has the keyboard's raw input, and its flags.
+    fn keyboard_target() -> Option<(isize, u32)> {
+        use windows::Win32::UI::Input::{GetRegisteredRawInputDevices, RAWINPUTDEVICE};
+        let size = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
+        let mut devices = [RAWINPUTDEVICE::default(); 8];
+        let mut n = devices.len() as u32;
+        let got = unsafe { GetRegisteredRawInputDevices(Some(devices.as_mut_ptr()), &mut n, size) };
+        if got == u32::MAX { return None; }
+        devices[..got as usize].iter().find(|d| d.usUsagePage == 0x01 && d.usUsage == 0x06)
+            .map(|d| (d.hwndTarget.0 as isize, d.dwFlags.0))
+    }
+
+    /// winit claims the keyboard's raw input as the event loop is made, so a
+    /// shortcut being changed heard no key and stayed on "Press keys".
+    #[test]
+    fn raw_keys_taken_by_another_window_are_taken_back() {
+        use windows::Win32::UI::Input::{RegisterRawInputDevices, RAWINPUTDEVICE, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RIDEV_REMOVE};
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let r = Running::start_opts(Extras::default(), false, true);
+        let size = std::mem::size_of::<RAWINPUTDEVICE>() as u32;
+        let device = |flags, hwnd| RAWINPUTDEVICE { usUsagePage: 0x01, usUsage: 0x06, dwFlags: flags, hwndTarget: HWND(hwnd as *mut _) };
+        assert_eq!(keyboard_target().map(|t| t.0), Some(r.message));
+        unsafe { RegisterRawInputDevices(&[device(RIDEV_DEVNOTIFY, r.broadcast)], size) }.unwrap();
+        assert_eq!(keyboard_target().map(|t| t.0), Some(r.broadcast), "one window has it, the last to ask");
+        r.send(SignalsCmd::ClaimRawKeys);
+        assert!(r.trial(ODD_A), "the claim is done");
+        let (target, flags) = keyboard_target().unwrap();
+        assert_eq!(target, r.message);
+        assert_eq!(flags & RIDEV_INPUTSINK.0, RIDEV_INPUTSINK.0, "from any window");
+        unsafe { RegisterRawInputDevices(&[device(RIDEV_REMOVE, 0)], size) }.unwrap();
     }
 
     #[test]

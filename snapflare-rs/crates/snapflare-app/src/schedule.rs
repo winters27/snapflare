@@ -27,12 +27,15 @@ pub(crate) enum WindowKind {
     ScrollHud,
     /// A recording's click rings, while one fades.
     ClickRings,
+    /// The welcome window, on its way in or from step to step.
+    Welcome,
 }
 
 impl WindowKind {
-    pub(crate) const ALL: [WindowKind; 9] = [
+    pub(crate) const ALL: [WindowKind; 10] = [
         WindowKind::Toast, WindowKind::Editor, WindowKind::TrayMenu, WindowKind::Settings, WindowKind::RecIndicator,
         WindowKind::ImageConverter, WindowKind::VideoConverter, WindowKind::ScrollHud, WindowKind::ClickRings,
+        WindowKind::Welcome,
     ];
 }
 
@@ -89,6 +92,7 @@ impl Deadline {
         Deadline::WindowFrame(WindowKind::VideoConverter),
         Deadline::WindowFrame(WindowKind::ScrollHud),
         Deadline::WindowFrame(WindowKind::ClickRings),
+        Deadline::WindowFrame(WindowKind::Welcome),
         Deadline::ListeningGrace,
         Deadline::StrandedRetry,
         Deadline::SettingsWriteRetry,

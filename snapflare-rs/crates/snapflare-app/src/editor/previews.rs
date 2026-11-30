@@ -253,7 +253,7 @@ fn preview_editor_states() {
         c.fill(b.0 + b.2 - 2, b.1, b.0 + b.2, b.1 + b.3, 0x00_10_10_12);
     }
     let ink = InkSlot { color: 0xFF3B5C, live: true };
-    let col_look = |active, ink, shadow| ColumnLook { active: Some(active), ink, can_undo: true, can_redo: false, shadow };
+    let col_look = |active, ink, shadow| ColumnLook { active: Some(active), moving: false, ink, can_undo: true, can_redo: false, shadow };
 
     // 1: Copy hovered with its long tip, under the bar.
     {
@@ -408,7 +408,7 @@ fn preview_editor_tools() {
     // in the action row under the picture.
     let mut c = Canvas::new(&mut px, w, h);
     let (screen, sel) = ((0, 0, w as i32, h as i32), (20, 20, 760, 560));
-    let look = ColumnLook { active: Some(Tool::Magnify), ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: true };
+    let look = ColumnLook { active: Some(Tool::Magnify), moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: true };
     draw_tool_panel(&mut c, &EDITOR_SLOTS, screen, sel, look, |i| [0.0, 0.0, 1.0, 0.0, 0.5].get(i).copied().unwrap_or(0.0));
     draw_action_panel(&mut c, screen, sel, &LOCKED_ACTIONS, true, |i| if i == 1 { 1.0 } else { 0.0 });
     save(&px, w, h, 1, "editor-tools.png");
@@ -442,7 +442,7 @@ fn preview_editor_board() {
         let screen = (0, 0, w as i32, h as i32);
         draw_selection_frame(&mut c, (sel.0, sel.1, sel.0 + sel.2, sel.1 + sel.3), false, shadow);
         draw_dimension_chip(&mut c, screen, sel, 1280, 840, shadow);
-        let look = ColumnLook { active: Some(Tool::Arrow), ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow };
+        let look = ColumnLook { active: Some(Tool::Arrow), moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow };
         draw_tool_panel(&mut c, &EDITOR_SLOTS, screen, sel, look, |i| if i == 3 { 1.0 } else { 0.0 });
         draw_action_panel(&mut c, screen, sel, &LOCKED_ACTIONS, shadow, |_| 0.0);
         let origin = tool_panel_origin(&EDITOR_SLOTS, screen, sel);
@@ -454,6 +454,58 @@ fn preview_editor_board() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/renders");
         std::fs::create_dir_all(&dir).unwrap();
         save(&px, w, h, 1, &format!("renders/editor-board-{name}.png"));
+    }
+}
+
+/// The panels with the whole screen captured (less its taskbar), together at
+/// its bottom right, at 150 %, and the flash running through them:
+/// `target/renders/flash-{page}-NNN.png`, the bottom right of the screen.
+/// Prints what the flash costs a frame.
+#[test]
+#[ignore]
+fn preview_flash() {
+    use super::panels::{action_panel_dims, action_panel_origin, ToolSet, CAPTURE_ACTIONS};
+    super::glass::set_blur(true);
+    let s = 1.5f32;
+    let (dw, dh) = (1800usize, 1260usize);
+    let screen = (0, 0, 1200, 840);
+    let sel = (0, 0, 1200, 800);
+    let slots = ToolSet::Picker.slots();
+    std::fs::create_dir_all(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/renders")).unwrap();
+    for (page, colors, stripes) in [("light", [0xF4F4F6, 0xE6E8EC], Some(0x5A5F6A)), ("dark", [0x1B1D22, 0x23262D], Some(0x8A8F9A))] {
+        for (i, t) in [0.0f32, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0].into_iter().enumerate() {
+            let mut px = busy(dw, dh, (300, 180), colors, stripes);
+            let mut c = Canvas::new(&mut px, dw, dh);
+            let mut ch = snapflare_core::pixels::Scaled::new(&mut c, s);
+            let look = ColumnLook { active: Some(Tool::Arrow), moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: false, can_redo: false, shadow: true };
+            draw_tool_panel(&mut ch, slots, screen, sel, look, |_| 0.0);
+            draw_action_panel(&mut ch, screen, sel, &CAPTURE_ACTIONS, true, |_| 0.0);
+            let of = |(x, y): (i32, i32), (w, h): (i32, i32)| (x, y, w, h);
+            let column = of(tool_panel_origin(slots, screen, sel), tool_panel_dims(slots));
+            let row = of(action_panel_origin(screen, sel, &CAPTURE_ACTIONS), action_panel_dims(&CAPTURE_ACTIONS));
+            let t0 = std::time::Instant::now();
+            super::flash::draw(&mut ch, column, super::flash::Way::Down, t);
+            super::flash::draw(&mut ch, row, super::flash::row_way(row, Some(column)), t);
+            println!("{page} {t}: {:?}", t0.elapsed());
+            drop(ch);
+            drop(c);
+            // Its bottom right, where the panels are.
+            let (x0, w) = (dw - 900, 900usize);
+            let cut: Vec<u32> = (0..dh).flat_map(|y| px[y * dw + x0..y * dw + x0 + w].to_vec()).collect();
+            save(&cut, w, dh, 1, &format!("renders/flash-{page}-{i}.png"));
+        }
+        // The capture type bar, one under another through its flash.
+        let mut px = busy(dw, dh, (300, 180), colors, stripes);
+        let mut c = Canvas::new(&mut px, dw, dh);
+        let mut ch = snapflare_core::pixels::Scaled::new(&mut c, s);
+        for (i, t) in [0.0f32, 0.2, 0.35, 0.5, 0.65, 0.8, 1.0].into_iter().enumerate() {
+            let dock = pick::dock_layout((0, 20 + i as i32 * 110, 1200, 60 + pick::DOCK_MARGIN), &PickMode::offered(2, true), false);
+            draw_dock(&mut ch, &dock, PickMode::Auto, None, &DockAnim { sweep: None, decode: None, pressed: false, cursor_on: true });
+            super::flash::draw(&mut ch, dock.rect, super::flash::Way::Right, t);
+        }
+        drop(ch);
+        drop(c);
+        save(&px, dw, dh, 1, &format!("renders/flash-{page}-bar.png"));
     }
 }
 
@@ -492,7 +544,7 @@ fn preview_overlay_panels() {
         let screen = (0, 0, w as i32, h as i32);
         draw_selection_frame(&mut c, (sel.0, sel.1, sel.0 + sel.2, sel.1 + sel.3), false, true);
         draw_dimension_chip(&mut c, screen, sel, sel.2 as u32, sel.3 as u32, true);
-        let look = ColumnLook { active: Some(Tool::Arrow), ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: true };
+        let look = ColumnLook { active: Some(Tool::Arrow), moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: true };
         draw_tool_panel(&mut c, &EDITOR_SLOTS, screen, sel, look, |_| 0.0);
         draw_action_panel(&mut c, screen, sel, &LOCKED_ACTIONS, true, |_| 0.0);
         let band = (0, h as i32 - 150, w as i32, 100 + pick::DOCK_MARGIN);
@@ -876,7 +928,7 @@ fn glass_renders() {
                     let mut out = Scaled::new(&mut c, s);
                     let screen = super::geometry::to_chrome((0, 0, w as i32, h as i32), s);
                     let sel = super::geometry::to_chrome(pic_d, s);
-                    let look = ColumnLook { active: Some(Tool::Pen), ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: !editor };
+                    let look = ColumnLook { active: Some(Tool::Pen), moving: false, ink: InkSlot { color: 0xFF3B5C, live: true }, can_undo: true, can_redo: false, shadow: !editor };
                     draw_tool_panel(&mut out, &EDITOR_SLOTS, screen, sel, look, |i| if i == 3 { 1.0 } else { 0.0 });
                     draw_action_panel(&mut out, screen, sel, &LOCKED_ACTIONS, !editor, |_| 0.0);
                     let origin = tool_panel_origin(&EDITOR_SLOTS, screen, sel);

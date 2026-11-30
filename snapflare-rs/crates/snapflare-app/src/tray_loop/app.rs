@@ -41,6 +41,16 @@ pub(crate) mod updating;
 #[cfg(target_os = "windows")]
 const STARTUP_CAPTURE_GRACE: Duration = Duration::from_secs(10);
 
+/// How long after Welcome closes a second launch is still taken as part of
+/// it, not as a wish for a capture.
+const WELCOME_CAPTURE_GRACE: Duration = Duration::from_secs(2);
+
+/// Whether a second launch is Welcome's (it is up, or closed `since` ago)
+/// and starts no capture.
+fn welcome_takes_launch(up: bool, since_closed: Option<Duration>) -> bool {
+    up || since_closed.is_some_and(|t| t < WELCOME_CAPTURE_GRACE)
+}
+
 /// Windows: how long a capture started from the tray menu waits before the
 /// screen is frozen. The menu itself is our own window, gone as soon as it
 /// is clicked and never in a capture, so this is only for the hidden-icons
@@ -333,12 +343,16 @@ pub(super) struct TrayApp {
     /// The global shortcuts are released because a key is being listened
     /// for.
     hotkeys_held_off: bool,
+    /// Shortcuts that are bare typing keys are off: the editor is open.
+    typing_keys_off: bool,
     /// Settings did not exist at start-up, so this is a first run; cleared
     /// once the welcome window has had its one chance.
     first_run: bool,
     /// The welcome window. Closing it only closes it; it never quits, not
     /// even when the tray is missing.
     firstrun_view: Option<FirstRunView>,
+    /// When the welcome window was closed.
+    welcome_closed: Option<Instant>,
     convert_image_view: Option<ConvertImageView>,
     convert_video_view: Option<ConvertVideoView>,
     /// Update checks and the update run.
@@ -468,8 +482,10 @@ impl TrayApp {
             save_as: None,
             settings_view: None,
             hotkeys_held_off: false,
+            typing_keys_off: false,
             first_run: start.first_run,
             firstrun_view: None,
+            welcome_closed: None,
             convert_image_view: None,
             convert_video_view: None,
             upd: updating::Updates::new(now),

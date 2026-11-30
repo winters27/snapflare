@@ -238,6 +238,11 @@ pub fn run(boot: Boot) -> Result<Ended> {
     let (signals, signal_events) = signals.unzip();
 
     let event_loop = EventLoop::new().map_err(|e| anyhow!("event loop: {e}"))?;
+    // winit has just claimed the keyboard's raw input, which the signals
+    // thread claimed as it started: it takes it back, or no shortcut could
+    // be changed (Brandon 2026-11-29).
+    #[cfg(target_os = "windows")]
+    if let Some(s) = &signals { s.send(snapflare_platform::signals_api::SignalsCmd::ClaimRawKeys); }
     // From here a wake reaches the loop as an empty user event. The loop
     // starts waiting for events (winit's default); from then on each wake's
     // last word on its wait is `about_to_wait`'s.

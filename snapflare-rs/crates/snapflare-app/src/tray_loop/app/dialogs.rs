@@ -63,6 +63,7 @@ impl TrayApp {
                 Out::Closed => {
                     if mine(self) { self.end_listening(); }
                     self.firstrun_view = None;
+                    self.welcome_closed = Some(std::time::Instant::now());
                     return;
                 }
                 Out::Listen(t) => self.start_listening(Owner::Welcome, t),

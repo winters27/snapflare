@@ -105,8 +105,13 @@ pub(crate) fn short_chord(hk: Hotkey) -> String {
     hk.describe().split(" + ").map(crate::settings_form::short_key).collect::<Vec<_>>().join("+")
 }
 
-/// What to say when a typing key is pressed alone.
-pub(crate) fn typing_hint(vk: u32) -> String { crate::settings_form::keys::typing_key_hint(vk) }
+/// What a typing key just bound alone says: it is gone from typing. `None`
+/// for any other shortcut, and for the few keys raw input alone hears, which
+/// go on doing their usual thing.
+pub(crate) fn typing_note(hk: Hotkey) -> Option<String> {
+    let taken = blocks_typing(&hk) && !(cfg!(windows) && snapflare_platform::hotkey::raw_only(hk.virtual_key));
+    taken.then(|| format!("{} now does only this, in every app.", short_chord(hk)))
+}
 
 impl Session {
     pub(crate) fn new(gen: u64, owner: Owner, target: Target, raw_running: bool) -> Session {
@@ -151,7 +156,6 @@ impl Session {
             Target::Shortcut(action) => {
                 if is_modifier(vk) { return Step::Nothing; }
                 let hk = Hotkey { modifiers: k.mods, virtual_key: vk };
-                if blocks_typing(&hk) { return self.say(typing_hint(vk)); }
                 let mut trial = settings.clone();
                 trial.set_hotkey_for(action, Some(hk));
                 if let Some((a, b)) = trial.hotkey_conflict() {
@@ -250,11 +254,28 @@ mod tests {
     }
 
     #[test]
-    fn typing_keys_and_taken_chords_are_refused_in_the_row() {
+    fn any_key_binds_alone_and_a_typing_key_says_what_it_takes() {
+        let s0 = AppSettings::default();
+        let t = Instant::now();
+        // S, Shift+S, 5, Space, Enter, Left, numpad 7, F9, Delete.
+        for (vk, mods) in [(0x53, Modifiers::empty()), (0x53, Modifiers::SHIFT), (0x35, Modifiers::empty()), (0x20, Modifiers::empty()),
+                           (0x0D, Modifiers::empty()), (0x25, Modifiers::empty()), (0x67, Modifiers::empty()), (0x78, Modifiers::empty()),
+                           (0x2E, Modifiers::empty())] {
+            let mut s = Session::new(1, Owner::Settings, Target::Shortcut(HotkeyAction::CaptureText), false);
+            let hk = Hotkey { modifiers: mods, virtual_key: vk };
+            assert_eq!(s.key(key(vk, mods, t, Source::Window), &s0), Step::BindShortcut(HotkeyAction::CaptureText, hk), "0x{vk:02X}");
+        }
+        let s = Hotkey { modifiers: Modifiers::empty(), virtual_key: 0x53 };
+        assert_eq!(typing_note(s).as_deref(), Some("S now does only this, in every app."));
+        assert_eq!(typing_note(Hotkey { modifiers: Modifiers::CONTROL, ..s }), None);
+        assert_eq!(typing_note(Hotkey { virtual_key: 0x78, ..s }), None, "F9 types nothing");
+    }
+
+    #[test]
+    fn taken_chords_are_refused_in_the_row() {
         let s0 = AppSettings::default();
         let t = Instant::now();
         let mut s = Session::new(1, Owner::Settings, Target::Shortcut(HotkeyAction::CaptureText), false);
-        assert!(matches!(s.key(key(0x41, Modifiers::empty(), t, Source::Window), &s0), Step::Say(m) if m.ends_with(" with A")));
         let capture = s0.hotkey_for(HotkeyAction::Capture).unwrap();
         let step = s.key(key(capture.virtual_key, capture.modifiers, t, Source::Window), &s0);
         assert!(matches!(&step, Step::Say(m) if m == &format!("{} is already Capture region", short_chord(capture))), "{step:?}");
