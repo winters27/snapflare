@@ -1,7 +1,7 @@
 //! The crash test's harness and its source tests against the crash model.
 //!
-//! The model (`tests/fixtures/V-crash-model.py`, committed as the plan's
-//! checked copy) runs each (shape, mode) pair from one clean case: every
+//! The model (kept outside this repository; its step names are
+//! `crash-model-steps.txt`) runs each (shape, mode) pair from one clean case: every
 //! crash point of the first run, then for each, every crash point of the
 //! next run. Each case is one fixture line, `shape|mode|plan|steps|sha256-16
 //! of the trace`, and each pair one digest-table line, `shape|mode|runs|
@@ -20,7 +20,8 @@ use super::shapes::{model_modes, LEFT_OUT_MODES, LEFT_OUT_SHAPES, SHAPES};
 use super::Step;
 use snapflare_core::run::{PlaceStep, NOT_ON_WINDOWS, RUN_ORDER};
 
-const MODEL: &str = include_str!("../../../tests/fixtures/V-crash-model.py");
+/// The model's step names, each list under its own heading.
+const MODEL_STEPS: &str = include_str!("../../../tests/fixtures/crash-model-steps.txt");
 const SAMPLE8: &str = include_str!("../../../tests/fixtures/crash-digests-windows-sample8.txt");
 const FULL: &str = include_str!("../../../tests/fixtures/crash-digests-windows-full.txt");
 /// The model's fixture lines for two small pairs at every point.
@@ -98,18 +99,14 @@ pub(crate) fn table(text: &str) -> (&str, Vec<Pair<'_>>) {
     (header, pairs)
 }
 
-/// The quoted names that open each line of the model's Python block that
-/// starts `start`, up to its closing line.
-fn model_block(start: &str, close: &str) -> Vec<String> {
-    let model = MODEL.replace("\r\n", "\n");
-    let at = model.find(start).unwrap_or_else(|| panic!("{start} in the model"));
-    let body = &model[at + start.len()..];
-    let end = body.find(close).unwrap_or_else(|| panic!("{start}'s end in the model"));
-    body[..end].lines().filter_map(|l| {
-        let l = l.trim_start().trim_start_matches('{');
-        let rest = l.strip_prefix('"')?;
-        Some(rest[..rest.find('"')?].to_string())
-    }).collect()
+/// The names under `heading` in the model's steps (a heading is capitals and
+/// underscores, a name never is), in order.
+fn model_names(heading: &str) -> Vec<String> {
+    let is_heading = |l: &str| l.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+    let names: Vec<String> = MODEL_STEPS.lines().skip_while(|l| *l != heading).skip(1)
+        .take_while(|l| !is_heading(l)).map(str::to_string).collect();
+    assert!(!names.is_empty(), "{heading} in the model's steps");
+    names
 }
 
 #[test]
@@ -121,8 +118,8 @@ fn step_is_run_order_less_not_on_windows() {
 
 #[test]
 fn step_is_the_models_steps_less_its_windows_unreached() {
-    let steps = model_block("\nSTEPS = [\n", "\n]\n");
-    let unreached = model_block("\nWIN_UNREACHED = {", "}\n");
+    let steps = model_names("STEPS");
+    let unreached = model_names("WIN_UNREACHED");
     assert_eq!(steps, RUN_ORDER, "the model's STEPS is RUN_ORDER");
     let mut not_on = NOT_ON_WINDOWS.to_vec();
     not_on.sort_unstable();

@@ -5,7 +5,7 @@
 //!
 //! [`Step`] is the Windows build's list: core's `RUN_ORDER` less
 //! `NOT_ON_WINDOWS`, in the same order. The crash model the close follows
-//! (`tests/fixtures/V-crash-model.py`) holds the same list as its `STEPS`;
+//! (its names: `tests/fixtures/crash-model-steps.txt`) holds the same list as its `STEPS`;
 //! the source tests compare all three.
 
 /// The crash hook: the step trace, the cut and a test's action at a step.

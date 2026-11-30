@@ -171,7 +171,16 @@ pub fn find() -> Result<VerifiedFfmpeg, String> {
     verify().map_err(|fault| fault.words())
 }
 
+/// [`check_file`], a pass remembered only until a check fails: another file
+/// put there with the same size and time is then hashed, not taken for the
+/// one that passed.
 fn check(bundled: &BundledFfmpeg, seen: &Mutex<Option<Seen>>) -> Result<VerifiedFfmpeg, FfmpegFault> {
+    let checked = check_file(bundled, seen);
+    if checked.is_err() { *seen.lock().unwrap_or_else(|p| p.into_inner()) = None; }
+    checked
+}
+
+fn check_file(bundled: &BundledFfmpeg, seen: &Mutex<Option<Seen>>) -> Result<VerifiedFfmpeg, FfmpegFault> {
     let Some(stamp) = bundled.stamp else { return Err(FfmpegFault::NotBuilt) };
     let damaged = |why: String| FfmpegFault::Damaged { why };
     let mut file = match std::fs::File::open(&bundled.path) {
@@ -284,10 +293,14 @@ mod tests {
         assert_eq!(check(&bundled, &seen).map(|f| f.path().to_path_buf()), Ok(path.clone()));
         assert!(seen.lock().unwrap().is_some(), "a pass is kept");
         assert!(check(&bundled, &seen).is_ok(), "and passes again");
+        let passed_at = std::fs::metadata(&path).unwrap().modified().unwrap();
 
         std::fs::write(&path, b"short").unwrap();
         assert!(matches!(check(&bundled, &seen), Err(FfmpegFault::Damaged { .. })), "a different size");
+        assert!(seen.lock().unwrap().is_none(), "a failure forgets the pass");
         std::fs::write(&path, b"THE ffmpeg this build shipped").unwrap();
+        // Both within one tick of the clock, as they are on a quick machine.
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(passed_at).unwrap();
         assert!(matches!(check(&bundled, &seen), Err(FfmpegFault::Damaged { .. })), "same size, other bytes");
 
         let unstamped = BundledFfmpeg { path: path.clone(), stamp: None, embedded: None };

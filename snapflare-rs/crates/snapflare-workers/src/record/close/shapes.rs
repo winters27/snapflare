@@ -1,5 +1,5 @@
 //! The crash model's shapes and modes, as the crash test runs them: each
-//! shape the Windows build can meet, copied from `V-crash-model.py`'s
+//! shape the Windows build can meet, copied from the model's
 //! `SHAPES` with its name, and the shapes and modes the test leaves out,
 //! each with its reason. A shape's flags mean what the model's say.
 #![allow(dead_code, reason = "the whole shape is copied from the model; the close's crash test reads each flag the close it drives needs")]

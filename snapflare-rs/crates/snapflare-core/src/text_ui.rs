@@ -589,7 +589,7 @@ mod tests {
         for (face, t) in [(GEIST_REGULAR, &tables::REGULAR), (GEIST_MEDIUM, &tables::MEDIUM),
                           (GEIST_SEMIBOLD, &tables::SEMIBOLD), (GEIST_BOLD, &tables::BOLD)] {
             let hex: String = sha2::Sha256::digest(face).iter().map(|b| format!("{b:02x}")).collect();
-            assert_eq!(hex, t.sha256, "regenerate geist_tables.rs with tools/geist_tables.py");
+            assert_eq!(hex, t.sha256, "the Geist fonts changed: regenerate geist_tables.rs");
         }
     }
 
@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn widths_match_what_chrome_measured() {
-        // Chrome's measureText for these lines (spike S1b, proof/kern.py).
+        // Chrome's measureText for these lines (spike S1b).
         let cases = [("Settings", Style::new(13.5, Weight::SemiBold), 54.324),
                      ("Start with Windows", Style::new(13.5, Weight::Medium), 123.525),
                      ("Snapflare", Style::new(14.0, Weight::SemiBold), 65.408),

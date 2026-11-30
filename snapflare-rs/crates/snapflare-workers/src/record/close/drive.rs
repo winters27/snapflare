@@ -3,7 +3,7 @@
 //! sent, every step journaled first so a crash at any point leaves a
 //! playable MKV or a finished file, never neither.
 //!
-//! The steps and their order are the crash model's (`V-crash-model.py`,
+//! The steps and their order are the crash model's (its
 //! `drive_body` and what it calls): every journal write, file step and send
 //! runs through `close::step`. A piece is closed by three writes (the move's
 //! `RecordRenamed`, the deletes' `RecordWorkDeleted`, the `ClosePiece` that

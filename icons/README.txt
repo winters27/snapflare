@@ -3,9 +3,8 @@ Snapflare icons
 A brushed-metal "S" on a clear background, from the logo Brandon approved on
 2026-11-20 (a 1254 px transparent PNG kept with the design boards).
 
-Everything here is made by tools/make_snapflare_icons.py from that PNG
-(python icons/tools/make_snapflare_icons.py <logo.png>; needs Pillow, numpy
-and potracer):
+Everything here is made from that PNG, by a script kept outside this
+repository:
 
 - 97 px and up: the mark itself, resized with Lanczos on premultiplied
   alpha, so its clear edge never turns grey.
@@ -25,8 +24,8 @@ Files:
 - linux_hicolor/: freedesktop hicolor sizes. The app embeds three of them:
   256x256 for its windows and toasts, 32x32 for the tray icon, 16x16 for the
   title bar.
-- Snapflare.icns: the macOS app icon (16 to 1024 px), written by Pillow, so
-  no Mac is needed.
+- Snapflare.icns: the macOS app icon (16 to 1024 px); no Mac is needed
+  to make it.
 - macos_iconset/Snapflare.iconset/: the same as loose PNGs, for
   iconutil -c icns Snapflare.iconset if a Mac build prefers it.
 - macos_menubar_template/: black alpha templates of the traced mark for the
