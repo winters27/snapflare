@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Builds "Frame Fang.app" around a framefang binary that is already compiled.
+# Builds "Snapflare.app" around a snapflare binary that is already compiled.
 #
 # The release workflow runs this same script, so a bundle made by hand has
 # exactly the layout and Info.plist of the one inside the published .dmg.
@@ -7,9 +7,9 @@
 #
 # Usage, from the repository root:
 #   sh dist/macos/make-app.sh --arch x64 --version 2.0.0 \
-#       --binary framefang-rs/target/x86_64-apple-darwin/release/framefang \
+#       --binary snapflare-rs/target/x86_64-apple-darwin/release/snapflare \
 #       [--out-dir DIR]   where the .app goes (default: dist)
-#       [--icns FILE]     the app icon (default: icons/Framefang.icns)
+#       [--icns FILE]     the app icon (default: icons/Snapflare.icns)
 set -e -u
 
 me=$(basename "$0")
@@ -30,7 +30,7 @@ show_help() {
 binary=
 version=
 arch=
-icns="$repo/icons/Framefang.icns"
+icns="$repo/icons/Snapflare.icns"
 out_dir=dist
 
 # Every option takes a value; a missing one is an error, not a silent blank.
@@ -75,16 +75,16 @@ fi
 plist_template="$here/Info.plist.in"
 [ -f "$plist_template" ] || fail "missing plist template: $plist_template"
 
-bundle="$out_dir/Frame Fang.app"
+bundle="$out_dir/Snapflare.app"
 contents="$bundle/Contents"
 rm -rf "$bundle"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 
-# Info.plist names the executable `framefang` and the icon `framefang`, so
+# Info.plist names the executable `snapflare` and the icon `snapflare`, so
 # both are copied under those names whatever the inputs were called.
-cp "$binary" "$contents/MacOS/framefang"
-chmod +x "$contents/MacOS/framefang"
-cp "$icns" "$contents/Resources/framefang.icns"
+cp "$binary" "$contents/MacOS/snapflare"
+chmod +x "$contents/MacOS/snapflare"
+cp "$icns" "$contents/Resources/snapflare.icns"
 sed "s/@VERSION@/$version/g" "$plist_template" > "$contents/Info.plist"
 
 printf '%s: built %s (version %s, arch %s)\n' "$me" "$bundle" "$version" "$arch"

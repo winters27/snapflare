@@ -1,0 +1,92 @@
+[package]
+name = "snapflare-platform"
+description = "Snapflare's operating-system layer: hotkeys, recording and the jobs' plain data, never blocking"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+snapflare-core = { path = "../snapflare-core" }
+anyhow.workspace = true
+chrono.workspace = true
+image.workspace = true
+thiserror.workspace = true
+
+# macOS and X11 key grabs. Windows registers its hotkeys itself, on the
+# signals thread's window: this crate's Windows backend starts a thread per
+# press that spins until the key is let go.
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+global-hotkey.workspace = true
+
+# Every Unix: flock for the one-instance lock, and PR_SET_PDEATHSIG on Linux
+# so a recorder child dies with us. Neither has a safe std wrapper.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Wayland gives a client neither a key grab nor a readable screen, so the
+# hotkey (GlobalShortcuts), the capture fallback (Screenshot) and recording
+# (ScreenCast) all go through xdg-desktop-portal. rfd already brings `ashpd`
+# in for its file dialogs; using the same async-std flavour means one zbus
+# runtime in the process. `pollster`, also already in the tree, runs those
+# futures on our own threads so tokio never has to come in.
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+pollster = "0.4"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    # Shared by everything below.
+    "Win32_Foundation",
+    # The process list, to notice another tool that wants Print Screen
+    # (processes.rs).
+    "Win32_System_Diagnostics_ToolHelp",
+    # The clipboard's change count, to hand back a replaced picture's memory
+    # (clipboard.rs).
+    "Win32_System_DataExchange",
+    # The event that wakes the signals thread for the loop's commands
+    # (signals_api.rs).
+    "Win32_System_Threading",
+    # The app's kill-on-close job and each job's own, which our children
+    # are put in so none outlives us (child_api.rs).
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    # The performance counter a recording's processes share as their clock
+    # (time.rs).
+    "Win32_System_Performance",
+    # Which monitor a recording reads: the first real window in Z-order,
+    # its monitor, and the pointer (window_walk.rs).
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Sound for recordings (recorder_macos_audio.rs): ScreenCaptureKit hands us
+# the system mix with no BlackHole or Aggregate device. The PCM is taken out
+# of each CMSampleBuffer and sent to ffmpeg over a 127.0.0.1 socket, the same
+# way the Windows recorder does it.
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-core-audio-types = { version = "0.3", features = ["CoreAudioBaseTypes"] }
+objc2-core-foundation = { version = "0.3", features = ["CFData"] }
+objc2-core-media = { version = "0.3", features = [
+    "CMSampleBuffer",
+    "CMBlockBuffer",
+    "CMFormatDescription",
+    "objc2-core-audio-types",
+] }
+objc2-foundation = { version = "0.3", features = [
+    "NSString",
+    "NSError",
+    "NSArray",
+    "NSObjCRuntime",
+    "NSDictionary",
+] }
+objc2-screen-capture-kit = { version = "0.3", features = ["SCStream", "SCShareableContent", "SCError"] }

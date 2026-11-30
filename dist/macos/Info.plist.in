@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- Bundle description for Frame Fang.app; make-app.sh fills in the version. -->
+<!-- Bundle description for Snapflare.app; make-app.sh fills in the version. -->
 <plist version="1.0">
 <dict>
 	<!-- Identity -->
 	<key>CFBundleIdentifier</key>
-	<string>io.github.winters27.framefang</string>
+	<string>io.github.winters27.snapflare</string>
 	<key>CFBundleName</key>
-	<string>Frame Fang</string>
+	<string>Snapflare</string>
 	<key>CFBundleDisplayName</key>
-	<string>Frame Fang</string>
+	<string>Snapflare</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -21,9 +21,9 @@
 
 	<!-- What make-app.sh copies into the bundle -->
 	<key>CFBundleExecutable</key>
-	<string>framefang</string>
+	<string>snapflare</string>
 	<key>CFBundleIconFile</key>
-	<string>framefang</string>
+	<string>snapflare</string>
 
 	<!-- A menu-bar app: no Dock icon, sharp on Retina, macOS 11 or later -->
 	<key>LSUIElement</key>
@@ -35,6 +35,6 @@
 
 	<!-- Shown by macOS the first time a recording uses the microphone -->
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Frame Fang records your microphone when you pick a microphone for a screen recording.</string>
+	<string>Snapflare records your microphone when you pick a microphone for a screen recording.</string>
 </dict>
 </plist>

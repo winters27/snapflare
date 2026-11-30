@@ -1,0 +1,82 @@
+# Snapflare workspace: a core crate with no OS code, a platform crate that
+# wraps each operating system without ever blocking, the workers crate that
+# holds every blocking job, the app that ties them into the tray app (and
+# never depends on the workers), and the `snapflare` binary that starts it.
+[workspace]
+members = ["crates/snapflare", "crates/snapflare-app", "crates/snapflare-core", "crates/snapflare-platform",
+           "crates/snapflare-workers"]
+resolver = "2"
+
+[workspace.package]
+version = "2.0.0"
+description = "Fast screenshots, annotation and screen recording, built in Rust"
+authors = ["winters27"]
+repository = "https://github.com/winters27/snapflare"
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.80"
+
+# Versions every crate shares, so one bump here moves the whole workspace.
+# Alphabetical; what each is for:
+#   anyhow, thiserror      error types
+#   arboard                clipboard
+#   chrono                 timestamps in file names
+#   directories            the per-user settings folder
+#   flate2                 the portable exe's FFmpeg, deflated inside it
+#   global-hotkey          hotkeys on Windows, macOS and X11
+#   image                  encoding and decoding saved pictures
+#   rfd                    native file and folder pickers
+#   serde, serde_json      settings.json
+#   sha2                   the updater checks downloads against SHA256SUMS
+#   softbuffer, tiny-skia  CPU drawing: tiny-skia rasterizes, softbuffer
+#                          shows the pixels, so no GPU driver is involved
+#   tray-icon              the tray icon and its menu
+#   xcap                   screen capture
+[workspace.dependencies]
+anyhow = "1"
+arboard = "3"
+chrono = { version = "0.4", features = ["std", "clock"], default-features = false }
+directories = "6"
+# The pure-Rust backend (miniz_oxide), already in the tree through png.
+flate2 = "1"
+global-hotkey = "0.7"
+image = { version = "0.25", features = ["png", "jpeg", "bmp", "webp"], default-features = false }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# Pinned: the glass windows hand DWM their alpha in the top byte of
+# softbuffer's words, which softbuffer documents as unused (look/glass.rs,
+# verified on 0.4.8); a new version is checked live before it moves.
+softbuffer = "=0.4.8"
+thiserror = "1"
+tiny-skia = "0.11"
+tray-icon = "0.23"
+xcap = "0.9"
+
+# What the event loop's thread may not call, listed in clippy.toml. Denied in
+# every crate; snapflare-workers and the snapflare binary allow them at their
+# crate roots, since none of their code runs on the loop. An `expect` whose
+# call is gone fails, so the allow-list rows stay current.
+[workspace.lints.clippy]
+disallowed_methods = "deny"
+disallowed_types = "deny"
+disallowed_macros = "deny"
+
+[workspace.lints.rust]
+unfulfilled_lint_expectations = "deny"
+
+# Shipped builds: small, fast, no symbols. A panic unwinds, so a bug in a
+# worker thread fails that one job instead of closing the app.
+[profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = 3
+panic = "unwind"
+strip = "symbols"
+
+# The portable build's build.rs deflates FFmpeg (about 24 MB) at the best
+# level: build scripts are otherwise compiled unoptimized, which makes that
+# take minutes. The app's own miniz_oxide is optimized already.
+[profile.release.package.miniz_oxide]
+opt-level = 3

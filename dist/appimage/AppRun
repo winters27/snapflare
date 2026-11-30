@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Starts Frame Fang from inside the mounted AppImage. The binary sits in
+# Starts Snapflare from inside the mounted AppImage. The binary sits in
 # usr/bin next to this script; arguments pass straight through.
 app_dir=$(dirname "$(readlink -f "$0")")
-exec "$app_dir/usr/bin/framefang" "$@"
+exec "$app_dir/usr/bin/snapflare" "$@"

@@ -1,0 +1,3 @@
+panic after the closing write | power-dc | [None] | steps per run [20, 3] | aabb2d3a21e79045
+CountAttempt ScanParts PieceStart CreatePart@fin RecordPartId CreateRoleFile@role RunFinish SyncPart@fin RecordPlacing DeleteChecked@final MovePart@final SyncFolder@final RecordRenamed RecordWorkDeleted DeleteWork@rec DeleteWork@role SyncDeletes ClosePiece SendAnswer RecordDelivered ClaimJournal MergeJournal DeleteClaimed ClaimJournal MergeJournal DeleteClaimed
+checks: all hold

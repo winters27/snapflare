@@ -1,8 +1,8 @@
 # Build output: Cargo's target folders, and the folder the release steps
-# stage installers and bundles in (framefang-rs/dist, not the top-level dist/
+# stage installers and bundles in (snapflare-rs/dist, not the top-level dist/
 # that holds the packaging sources).
 target/
-framefang-rs/dist/
+snapflare-rs/dist/
 *.msi
 *.wixobj
 *.wixpdb

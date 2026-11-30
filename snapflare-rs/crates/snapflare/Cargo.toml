@@ -1,0 +1,87 @@
+[package]
+name = "snapflare"
+description = "Snapflare: screenshots, annotation and screen recording for Windows, macOS and Linux"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+# build.rs puts the FFmpeg this build ships beside the binary, taken from
+# SNAPFLARE_FFMPEG when it is set (release builds always set it) and from
+# the build machine's PATH otherwise, and stamps its size and SHA-256 into
+# the binary. The app runs only that file.
+build = "build.rs"
+
+[lints]
+workspace = true
+
+# The executable: start-up duties, then the tray app (snapflare-app).
+[[bin]]
+name = "snapflare"
+path = "src/main.rs"
+
+# Settings for `cargo wix`, which builds the Windows installer attached to
+# each tagged GitHub release (.github/workflows/release.yml).
+#
+# The .wxs file, License.rtf and the icon sit together in snapflare-rs/wix/
+# at the workspace root rather than inside this crate; CI hands
+# wix/main.wxs to `cargo wix` with `--include`.
+#
+# The installer must come out as Snapflare.msi, because that is the asset
+# name the in-app updater downloads (`pick_for`). The capitalized `name` below is what makes cargo-wix use it instead of its
+# default snapflare-<version>-x86_64.msi.
+[package.metadata.wix]
+name = "Snapflare"
+no-build = false
+output = "Snapflare.msi"
+# Our own License.rtf is wired to the installer's license page through a
+# WixVariable, so cargo-wix should not generate a license or EULA.
+license = false
+eula = false
+# cargo-wix 0.3 already passes WixUIExtension and WixUtilExtension to both
+# candle and light. That is what lets main.wxs use WixUI_InstallDir and the
+# WixCA-based "launch after install" action. Listing WixUtilExtension again
+# through compiler-args makes candle fail with CNDL0125 (loaded twice).
+
+[features]
+# The soak and cycle driver (`snapflare soak <n>`, `snapflare cycles`),
+# isolated from the person's settings, state, saves and clipboard. Never in
+# a shipped build: no crate turns it on by default (tests/manifests.rs).
+soak = ["snapflare-app/soak", "snapflare-core/soak", "snapflare-workers/soak"]
+# The single-file portable exe (Windows): build.rs deflates the FFmpeg it
+# bundles into the binary, which unpacks it to the state folder on first
+# need. Only release.yml's portable build turns it on, so the MSI's
+# snapflare.exe never carries a second FFmpeg.
+embed-ffmpeg = []
+
+[dependencies]
+snapflare-app = { path = "../snapflare-app" }
+snapflare-core = { path = "../snapflare-core" }
+snapflare-platform = { path = "../snapflare-platform" }
+snapflare-workers = { path = "../snapflare-workers" }
+anyhow = { workspace = true }
+
+# Start-up's own Win32 calls: the toast identity's registration, and the
+# file dialog child's per-monitor DPI awareness.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_UI_HiDpi",
+] }
+
+# build.rs hashes the FFmpeg it bundles, and deflates it for embed-ffmpeg.
+[build-dependencies]
+flate2 = { workspace = true }
+sha2 = { workspace = true }
+
+# build.rs gives the exe its icon, name and version, which Task Manager and
+# Explorer show.
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+# Reads `cargo metadata` in the manifest test.
+serde_json = { workspace = true }
+# The pictures the child mode tests hand the reading child.
+image = { workspace = true }

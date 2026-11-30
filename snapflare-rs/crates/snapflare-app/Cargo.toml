@@ -1,0 +1,84 @@
+[package]
+name = "snapflare-app"
+description = "Snapflare's tray app: the event loop, the capture editor, every window and dialog"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# A library: the `snapflare` crate holds the executable and its start-up.
+
+[lints]
+workspace = true
+
+[features]
+# The soak build's driver (tray_loop/app/soak.rs) and its silent notices;
+# turned on only through the `snapflare` crate's own `soak`.
+soak = []
+
+[dependencies]
+snapflare-core = { path = "../snapflare-core" }
+snapflare-platform = { path = "../snapflare-platform" }
+
+# Versions live in the workspace manifest. The native file and folder
+# pickers are `Dialog` jobs, shown by the workers.
+image = { workspace = true }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+anyhow = { workspace = true }
+thiserror = { workspace = true }
+directories = { workspace = true }
+softbuffer = { workspace = true }
+tiny-skia = { workspace = true }
+sha2 = { workspace = true }
+# The tray icon and its native menu (src/tray/).
+tray-icon = { workspace = true }
+winit = "0.30"
+
+# x11rb, Linux only. Asking winit for focus goes through _NET_ACTIVE_WINDOW,
+# which some window managers (Cinnamon among them) drop, leaving the capture
+# window deaf to the keyboard; we call XSetInputFocus and XGrabKeyboard once
+# it is mapped instead. The "shape" feature trims the editor window to what
+# it draws and gives the dialogs round corners on X11 (window_shape.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13", features = ["shape"] }
+# The Linux tray backend (StatusNotifierItem through libayatana-appindicator)
+# runs on GTK: GTK has to be set up on the main thread before the first menu
+# item exists, and its main loop has to be turned for clicks to arrive.
+# `Tray::new` does the first and `Tray::pump_events` the second.
+gtk = "0.18"
+
+# objc2, macOS only: sets the REC indicator's NSWindow sharingType to none so
+# `screencapture -v` does not film it (recording_indicator.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+
+# The Win32 API areas the app calls into directly.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    # DWM: round corners and border colour on the frameless dialogs, and the
+    # acrylic backdrop under the glass windows (look/glass.rs).
+    "Win32_Graphics_Dwm",
+    # GDI: SetWindowRgn trims the editor window to the picture and panels.
+    "Win32_Graphics_Gdi",
+    # MoveFileExW, used by the self-updater to swap the running .exe.
+    "Win32_Storage_FileSystem",
+    # GetModuleHandleW: the click rings' window class.
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    # AttachThreadInput, so the capture window reliably gets the keyboard.
+    "Win32_System_Threading",
+    # SetWinEventHook: the loop hears the foreground change while a capture
+    # window or the tray menu is open.
+    "Win32_UI_Accessibility",
+    # GetDpiForMonitor: a window's scale is its screen's, read before it opens.
+    "Win32_UI_HiDpi",
+    # MapVirtualKeyW, so any key can be bound, even ones winit has no name for.
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    # EndMenu, FindWindow and ShowWindow close the tray menu before a capture.
+    "Win32_UI_WindowsAndMessaging",
+] }

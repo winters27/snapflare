@@ -1,0 +1,168 @@
+[package]
+name = "snapflare-workers"
+description = "Snapflare's blocking jobs: screen grabs, the clipboard, saves, text reading, file writes, folder looks, child launches and the log writer, run only on worker threads"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Test-only crash points before each placement step (files::fail_point),
+# for other crates' tests; a release build never turns it on.
+fail-points = []
+# The soak build: its clipboard save and restore, its fixed grab, its wake
+# hold, and the save folders' fallback under the soak's temp root.
+soak = []
+
+# Only core and platform of ours: the app can never call into this crate, so
+# none of its code can run on the event loop's thread.
+[dependencies]
+snapflare-core = { path = "../snapflare-core" }
+snapflare-platform = { path = "../snapflare-platform" }
+# The clipboard.
+arboard.workspace = true
+# The time a kept recording's name is built from.
+chrono.workspace = true
+# The per-user Pictures and Videos folders.
+directories.workspace = true
+# The portable exe's embedded FFmpeg, inflated on first need (ffmpeg.rs).
+flate2.workspace = true
+# Pictures: grabbed, framed, copied, saved and read.
+image.workspace = true
+# The native file and folder pickers, shown by the `--file-dialog` child on
+# Windows and by the `Dialog` job itself elsewhere.
+rfd.workspace = true
+# Reads QR codes off the screen for QR mode. Pure Rust, licensed
+# (MIT OR Apache-2.0) AND ISC.
+rqrr = "0.11"
+# settings.json, state.json and GitHub's release answer.
+serde_json.workspace = true
+# An update's download is checked against the release's SHA256SUMS.
+sha2 = { workspace = true }
+# Reading the screen.
+xcap.workspace = true
+
+[dev-dependencies]
+# Draws the QR codes that the QR tests then decode.
+qrcode = { version = "0.14", default-features = false, features = ["image"] }
+
+# A Unix recorder child dies with us (PR_SET_PDEATHSIG) and a leftover one
+# is stopped by its pid (child_guard.rs).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Wayland recording: the ScreenCast portal's PipeWire frames, pulled by the
+# recorder itself (recorder_wayland.rs), in the same zbus flavour rfd uses.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+pollster = "0.4"
+pipewire = "0.9"
+
+# The Win32 API areas the jobs call into.
+[target.'cfg(windows)'.dependencies]
+# Sound for recordings, opened only inside the `--audio-pump` child
+# (record/pump): the default playback device in loopback mode and the
+# microphone, sent to FFmpeg over a named pipe.
+wasapi = "0.27"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    # A Job Object holds the recorder child so the kernel ends it when our
+    # handle closes (child_guard.rs).
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    # A child mode started suspended is resumed by its thread, found in a
+    # thread snapshot (children.rs).
+    "Win32_System_Diagnostics_ToolHelp",
+    # The windows on screen (frames, cloaking) and the pointer drawn into
+    # a capture.
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    # The cards and monitors a recording's capture is mapped on: each
+    # output's place, rotation and colour space (record/display_map.rs).
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    # Opening the clipboard hands back a replaced picture's memory.
+    "Win32_System_DataExchange",
+    # UI Automation finds the part of a window that scrolls, for SCROLL
+    # mode's highlight (scroll_parts.rs).
+    "Win32_UI_Accessibility",
+    "Win32_System_Com",
+    # Enter, Esc and the click caught while a page scrolls (scroll.rs).
+    "Win32_UI_Input_KeyboardAndMouse",
+    # The signals thread (signals/): its windows, raw keyboard input, the
+    # hotkeys, sleep and wake, and the lock and unlock notices.
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input",
+    "Win32_System_Power",
+    "Win32_System_RemoteDesktop",
+    # Each window's app, by its process.
+    "Win32_System_Threading",
+    # The opt-in resource probe (resource_probe.rs): memory counters, the
+    # working set and module list, and the process's CPU cycles.
+    "Win32_System_ProcessStatus",
+    "Win32_System_WindowsProgramming",
+    # The soak build's clipboard save and restore (soak.rs).
+    "Win32_System_Memory",
+    # The sign-in entry and the tray icons Windows remembers.
+    "Win32_System_Registry",
+    # An update's build moved in over the running one (MoveFileExW); the
+    # state folder, instance.lock's byte lock and the settings.json watch.
+    "Win32_Storage_FileSystem",
+    # Whether a destination folder is in a Cloud Files sync root (OneDrive,
+    # Dropbox and the clients built on it), for its work place.
+    "Win32_Storage_CloudFilters",
+    # The request channel later launches reach the running copy through:
+    # a named pipe with overlapped I/O, made with a DACL for our account
+    # only, and a fresh random name at each take.
+    "Win32_System_Pipes",
+    "Win32_System_IO",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    # ShellExecuteW opens links, folders and settings pages; the Print
+    # Screen switch's name comes through SHLoadIndirectString.
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    # Windows.Media.Ocr reads text (ocr.rs): the engine, its bitmap, the
+    # buffer that bitmap is filled from, and the language lists.
+    "Media_Ocr",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Text recognition (ocr.rs): Vision's text request, run on a CGImage built
+# from the picture's bytes.
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", features = ["CFData"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSError", "NSArray", "NSObjCRuntime", "NSDictionary"] }
+objc2-core-graphics = { version = "0.3", features = ["CGImage", "CGColorSpace", "CGDataProvider"] }
+objc2-vision = { version = "0.3", default-features = false, features = [
+    "std",
+    "VNRequest",
+    "VNRecognizeTextRequest",
+    "VNRequestHandler",
+    "VNObservation",
+    "VNTypes",
+    "objc2-core-graphics",
+    "objc2-core-foundation",
+] }
+# Sound for recordings (recorder_macos_audio.rs): ScreenCaptureKit's system
+# mix, sent to FFmpeg over a 127.0.0.1 socket.
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-core-audio-types = { version = "0.3", features = ["CoreAudioBaseTypes"] }
+objc2-core-media = { version = "0.3", features = [
+    "CMSampleBuffer",
+    "CMBlockBuffer",
+    "CMFormatDescription",
+    "objc2-core-audio-types",
+] }
+objc2-screen-capture-kit = { version = "0.3", features = ["SCStream", "SCShareableContent", "SCError"] }

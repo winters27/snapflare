@@ -1,20 +1,29 @@
-# Build the trimmed FFmpeg that Framefang offers to download on Windows, for
-# people who don't have FFmpeg installed already.
+# Build the trimmed FFmpeg that Snapflare ships on Windows: the release
+# workflow downloads this release's zip; the MSI installs its ffmpeg.exe
+# beside snapflare.exe and the portable exe carries it inside. Snapflare runs
+# no other FFmpeg.
 #
 # Run by hand from the Actions tab. It compiles one static ffmpeg.exe with
-# FFmpeg's own codecs and filters plus only the three outside libraries
-# Framefang uses: x264 (H.264), libvpx (VP9) and opus. No ffplay, ffprobe,
-# docs or network code. The result is published as a GitHub Release tagged
-# `ffmpeg-<version>` (never marked "latest", so the app's update check keeps
-# seeing only app releases), with:
+# FFmpeg's own codecs and filters plus only the outside code Snapflare uses:
+# x264 (H.264), libvpx (VP9) and opus, and the headers for NVIDIA's (NVENC)
+# and AMD's (AMF) hardware encoders, whose drivers FFmpeg loads at run time
+# (nothing of theirs is linked in, and a PC without the card simply has no
+# such encoder). No ffplay, ffprobe, docs or network code. The result is
+# published as a GitHub Release tagged RELEASE_TAG (never marked "latest", so
+# the app's update check keeps seeing only app releases), with:
 #
-#   framefang-ffmpeg-windows-x86_64.zip   ffmpeg.exe + its license + BUILD.txt
-#   SHA256SUMS                            checked by the app before it unpacks
+#   <ZIP>                                 ffmpeg.exe + its license + BUILD.txt
+#   SHA256SUMS                            checked by release.yml before it unpacks
 #   ffmpeg-<version>.tar.xz               FFmpeg's source (GPL)
-#   msys2-sources/*.src.tar.zst           x264, libvpx, opus and zlib sources
+#   nv-codec-headers-<tag>.tar.gz         NVIDIA's encoder headers (MIT)
+#   msys2-sources/*.src.tar.zst           x264, libvpx, opus, zlib and AMF headers
 #
-# The app looks for the tag `ffmpeg-<version>` named in
-# crates/framefang-app/src/ffmpeg_fetch.rs (FFMPEG_TAG).
+# RELEASE_TAG and ZIP are each named once, below; release.yml's FFMPEG_TAG
+# and FFMPEG_ZIP name the same two. A new build of the same FFmpeg version
+# gets a new tag, so a published release never changes under a built app.
+# The first build, the ffmpeg-7.1.2 release, has no hardware encoders and
+# named its zip framefang-ffmpeg-windows-x86_64.zip; release.yml falls back
+# to it until RELEASE_TAG is published.
 
 name: FFmpeg
 
@@ -26,6 +35,15 @@ permissions:
 
 env:
   FFMPEG_VERSION: '7.1.2'
+  # The release this run publishes (hw1: NVENC and AMF added).
+  RELEASE_TAG: 'ffmpeg-7.1.2-hw1'
+  # The zip in it.
+  ZIP: 'snapflare-ffmpeg-windows-x86_64.zip'
+  # NVIDIA's headers, pinned to SDK 12.0 (the oldest FFmpeg 7.1 accepts),
+  # not MSYS2's ffnvcodec-headers package (SDK 13): an FFmpeg built on SDK
+  # 13 headers refuses every NVIDIA driver older than 570, while SDK 12.0
+  # works from driver 522.25 (2022) on, and newer drivers keep running it.
+  NV_HEADERS: 'n12.0.16.1'
 
 jobs:
   windows:
@@ -47,11 +65,22 @@ jobs:
             mingw-w64-x86_64-libvpx
             mingw-w64-x86_64-opus
             mingw-w64-x86_64-zlib
+            mingw-w64-x86_64-amf-headers
 
       - name: Get the FFmpeg source
         run: |
           curl -fL --retry 3 -o "ffmpeg-$FFMPEG_VERSION.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
           tar xf "ffmpeg-$FFMPEG_VERSION.tar.xz"
+
+      # Into /mingw64 as MSYS2's own ffnvcodec-headers package installs them,
+      # so configure finds ffnvcodec.pc through pkg-config.
+      - name: Get NVIDIA's encoder headers
+        run: |
+          curl -fL --retry 3 -o "nv-codec-headers-$NV_HEADERS.tar.gz" \
+            "https://github.com/FFmpeg/nv-codec-headers/archive/refs/tags/$NV_HEADERS.tar.gz"
+          tar xf "nv-codec-headers-$NV_HEADERS.tar.gz"
+          make -C "nv-codec-headers-$NV_HEADERS" PREFIX=/mingw64 install
+          echo "ffnvcodec $(pkg-config --modversion ffnvcodec)"
 
       - name: Configure
         run: |
@@ -62,6 +91,7 @@ jobs:
             --enable-static --disable-shared \
             --enable-gpl \
             --enable-libx264 --enable-libvpx --enable-libopus --enable-zlib \
+            --enable-ffnvcodec --enable-nvenc --enable-amf \
             --disable-ffplay --disable-ffprobe \
             --disable-doc --disable-debug --disable-network \
             --disable-iconv --disable-bzlib --disable-lzma --disable-sdl2 \
@@ -75,21 +105,30 @@ jobs:
           strip ffmpeg.exe
           ls -l ffmpeg.exe
 
-      # Everything Framefang asks ffmpeg for. A missing piece fails here,
+      # Everything Snapflare asks ffmpeg for. A missing piece fails here,
       # not on a user's machine.
-      - name: Check it has what Framefang uses
+      - name: Check it has what Snapflare uses
         run: |
           cd "ffmpeg-$FFMPEG_VERSION"
           ./ffmpeg.exe -hide_banner -version | head -1
-          for e in libx264 libvpx-vp9 libopus aac gif png bmp; do
+          # h264_nvenc and h264_amf only say the code is in: whether a PC's
+          # card and driver run them is the app's encoder probe's to find.
+          for e in libx264 libvpx-vp9 libopus aac flac gif png bmp h264_mf h264_nvenc h264_amf; do
             ./ffmpeg.exe -hide_banner -encoders | grep -qw "$e" || { echo "missing encoder $e"; exit 1; }
           done
           ./ffmpeg.exe -hide_banner -devices | grep -qw gdigrab || { echo "missing gdigrab"; exit 1; }
-          for f in overlay pad amix palettegen paletteuse scale fps; do
+          for f in ddagrab hwdownload crop transpose xstack setpts format anull asplit amix alimiter \
+                   overlay pad palettegen paletteuse scale fps; do
             ./ffmpeg.exe -hide_banner -filters | grep -qw "$f" || { echo "missing filter $f"; exit 1; }
           done
-          for m in mp4 mov webm matroska gif f32le s16le rawvideo; do
+          for m in mp4 mov webm matroska gif wav f32le s16le rawvideo; do
             ./ffmpeg.exe -hide_banner -muxers -demuxers 2>/dev/null | grep -qw "$m" || ./ffmpeg.exe -hide_banner -formats | grep -qw "$m" || { echo "missing format $m"; exit 1; }
+          done
+          # The formats Snapflare reads. Each list flag prints one list and
+          # exits, so `-muxers -demuxers` above checks muxers only: the
+          # readers need their own call (wav: the sound pipe of a recording).
+          for d in wav matroska; do
+            ./ffmpeg.exe -hide_banner -demuxers | grep -qw "$d" || { echo "missing demuxer $d"; exit 1; }
           done
           # Fully static: MinGW's own runtime DLLs (libwinpthread, libgcc,
           # libstdc++, libx264...) are all named lib*.dll; none may be needed.
@@ -104,30 +143,33 @@ jobs:
           cp "ffmpeg-$FFMPEG_VERSION/ffmpeg.exe" dist/pkg/
           cp "ffmpeg-$FFMPEG_VERSION/COPYING.GPLv2" dist/pkg/LICENSE.txt
           {
-            echo "Framefang's FFmpeg $FFMPEG_VERSION for Windows x86_64"
+            echo "Snapflare's FFmpeg $FFMPEG_VERSION for Windows x86_64"
             echo "Built by github.com/${GITHUB_REPOSITORY} workflow run ${GITHUB_RUN_ID}"
             echo
             echo "License: GPL-2.0-or-later (FFmpeg with libx264). Source for FFmpeg and"
             echo "every library linked in is attached to the same GitHub Release."
             echo
-            echo "Libraries (MSYS2 MINGW64 packages):"
-            pacman -Q mingw-w64-x86_64-x264 mingw-w64-x86_64-libvpx mingw-w64-x86_64-opus mingw-w64-x86_64-zlib
+            echo "Libraries and headers (MSYS2 MINGW64 packages):"
+            pacman -Q mingw-w64-x86_64-x264 mingw-w64-x86_64-libvpx mingw-w64-x86_64-opus mingw-w64-x86_64-zlib \
+                      mingw-w64-x86_64-amf-headers
+            echo "nv-codec-headers $NV_HEADERS (github.com/FFmpeg/nv-codec-headers), sha256 $(sha256sum nv-codec-headers-$NV_HEADERS.tar.gz | cut -d' ' -f1)"
             echo
             echo "FFmpeg source sha256: $(sha256sum ffmpeg-$FFMPEG_VERSION.tar.xz | cut -d' ' -f1)"
             echo
             echo "Configure:"
             grep -m1 "^configure" "ffmpeg-$FFMPEG_VERSION/ffbuild/config.log" || head -1 "ffmpeg-$FFMPEG_VERSION/ffbuild/config.log"
           } > dist/pkg/BUILD.txt
-          (cd dist/pkg && zip -9 ../framefang-ffmpeg-windows-x86_64.zip ffmpeg.exe LICENSE.txt BUILD.txt)
-          cp "ffmpeg-$FFMPEG_VERSION.tar.xz" dist/
-          # Corresponding source for the linked libraries, as MSYS2 publishes it.
-          for p in x264 libvpx opus zlib; do
+          (cd dist/pkg && zip -9 "../$ZIP" ffmpeg.exe LICENSE.txt BUILD.txt)
+          cp "ffmpeg-$FFMPEG_VERSION.tar.xz" "nv-codec-headers-$NV_HEADERS.tar.gz" dist/
+          # Corresponding source for the linked libraries and the AMF headers,
+          # as MSYS2 publishes it.
+          for p in x264 libvpx opus zlib amf-headers; do
             pv=$(pacman -Q "mingw-w64-x86_64-$p" | awk '{print $2}')
             curl -fL --retry 3 -o "dist/msys2-sources/mingw-w64-$p-$pv.src.tar.zst" \
               "https://repo.msys2.org/mingw/sources/mingw-w64-$p-$pv.src.tar.zst" \
               || echo "warning: no source package for $p $pv"
           done
-          (cd dist && sha256sum framefang-ffmpeg-windows-x86_64.zip > SHA256SUMS && cat SHA256SUMS)
+          (cd dist && sha256sum "$ZIP" > SHA256SUMS && cat SHA256SUMS)
 
       # In PowerShell: GitHub's `gh` CLI is on the runner's own PATH, not
       # inside the MSYS2 shell the build steps use.
@@ -136,16 +178,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "ffmpeg-$env:FFMPEG_VERSION"
+          $tag = $env:RELEASE_TAG
           $files = @(
-            'dist/framefang-ffmpeg-windows-x86_64.zip',
+            "dist/$env:ZIP",
             'dist/SHA256SUMS',
-            "dist/ffmpeg-$env:FFMPEG_VERSION.tar.xz"
+            "dist/ffmpeg-$env:FFMPEG_VERSION.tar.xz",
+            "dist/nv-codec-headers-$env:NV_HEADERS.tar.gz"
           ) + (Get-ChildItem dist/msys2-sources -File).FullName
           gh release create $tag `
             --repo $env:GITHUB_REPOSITORY `
-            --title "FFmpeg $env:FFMPEG_VERSION for Framefang" `
-            --notes "The trimmed FFmpeg Framefang downloads on Windows when none is installed. GPL-2.0-or-later; sources attached. Built by workflow run $env:GITHUB_RUN_ID." `
+            --title "FFmpeg $env:FFMPEG_VERSION for Snapflare ($tag)" `
+            --notes "The trimmed FFmpeg that Snapflare ships (beside the app in the installer, inside the portable exe), with NVIDIA (NVENC) and AMD (AMF) hardware encoders. GPL-2.0-or-later; sources attached. Built by workflow run $env:GITHUB_RUN_ID." `
             --latest=false `
             @files
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

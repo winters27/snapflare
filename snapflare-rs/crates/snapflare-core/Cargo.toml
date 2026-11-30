@@ -1,0 +1,42 @@
+[package]
+name = "snapflare-core"
+description = "Snapflare's OS-free core: tools, annotations, settings, theme and editor state"
+version.workspace = true
+authors.workspace = true
+repository.workspace = true
+license.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The soak build: every folder `brand` names is under the soak's temp root.
+soak = []
+
+[dependencies]
+bitflags = { version = "2", features = ["serde"] }
+chrono.workspace = true
+directories.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+# Text is drawn with the font compiled in from assets/fonts/, rasterized by
+# ab_glyph, so it looks the same on every OS and needs no system font
+# library. ab_glyph reads each glyph's outline from the embedded bytes when it
+# is first drawn, instead of preparing all of them up front (fontdue did that,
+# about 9.5 MB held for the life of the app). unicode-segmentation lets
+# Backspace remove a whole visible character (an emoji, an accented letter),
+# not one code point. Both are MIT OR Apache-2.0.
+ab_glyph = { version = "0.2.32", features = ["std"], default-features = false }
+unicode-segmentation = "1"
+# The UI text path (text::ui): skrifa runs Geist's own TrueType hints (as
+# DirectWrite does for a browser, spike S1b) and ab_glyph's rasterizer fills
+# the hinted outlines. Both Apache-2.0 OR MIT.
+skrifa = "0.50"
+ab_glyph_rasterizer = "0.1"
+
+[dev-dependencies]
+# Checks geist_tables.rs against the embedded fonts.
+sha2.workspace = true

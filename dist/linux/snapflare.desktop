@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Snapflare
+GenericName=Screenshot Tool
+Comment=Capture, annotate, paste
+Exec=snapflare
+Icon=snapflare
+Categories=Graphics;Utility;
+StartupNotify=false
+Terminal=false
+Keywords=screenshot;capture;annotate;screen recorder;tray;

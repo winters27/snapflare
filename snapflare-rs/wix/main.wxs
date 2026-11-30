@@ -1,0 +1,171 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Snapflare MSI, in WiX 3 syntax. The release workflow builds it with
+  `cargo wix` (cargo-wix 0.3.9, WiX 3.14), which supplies Version and
+  CargoTargetBinDir, and publishes the result as Snapflare.msi.
+
+  What it installs, per machine:
+    %ProgramFiles%\Snapflare\snapflare.exe and License.rtf
+    %ProgramFiles%\Snapflare\ffmpeg.exe and FFMPEG-LICENSE.txt (below)
+    a Start menu folder "Snapflare" holding one shortcut
+    HKLM\Software\Snapflare InstallDir (where snapflare.exe is)
+  It adds no autostart entry: that is the app's own Settings switch, and two
+  owners of one setting would fight.
+
+  Keep these stable, or upgrades break:
+    UpgradeCode    every Frame Fang and Snapflare MSI finds and replaces older
+                   ones by it (Snapflare is the same product renamed)
+    the shortcut component's GUID
+  ProductCode and PackageCode (Id="*") are new on every build by design.
+
+  FFmpeg is bundled: ffmpeg.exe is the trimmed GPL build ffmpeg.yml publishes
+  (the ffmpeg-7.1.2 release), which the release workflow downloads and the
+  build stamps into snapflare.exe; Snapflare runs only this file. Its license
+  travels with it, and the release publishes its sources.
+-->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Name="Snapflare" Manufacturer="winters27" Version="$(var.Version)" Id="*"
+           UpgradeCode="EF6E048C-A0C6-4413-ADE6-679F0E461580" Language="1033" Codepage="1252">
+
+    <Package Id="*" Description="Snapflare: fast screenshots with annotations" Manufacturer="winters27"
+             Keywords="Installer" InstallScope="perMachine" InstallerVersion="450" Compressed="yes"
+             Languages="1033" SummaryCodepage="1252" />
+
+    <!-- A newer copy refuses to be replaced by an older one. -->
+    <MajorUpgrade Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of [ProductName] is already installed. Setup will now exit." />
+
+    <!--
+      The Windows floor: Windows 10 version 1809, build 17763 (brand's
+      WINDOWS_FLOOR; release.yml's floor.json names the same build, so the
+      updater never offers a release to a PC below it). The build comes from
+      the registry because the VersionNT properties are capped by
+      compatibility. MSI compares the string as a number (checked with
+      MsiEvaluateCondition: 9600, 17134 and an empty value fail, 17763 and up
+      pass). Installed: a repair or an uninstall always runs. Below the floor
+      a double-clicked MSI shows this message in a box and installs nothing;
+      under /passive or /quiet nothing is shown (it is in the log) and msiexec
+      ends with 1603.
+    -->
+    <Property Id="WINDOWSBUILD">
+      <RegistrySearch Id="WindowsBuildNumber" Root="HKLM" Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Win64="yes" />
+    </Property>
+    <Condition Message="Snapflare needs Windows 10 version 1809 or later, or Windows 11."><![CDATA[Installed OR WINDOWSBUILD >= 17763]]></Condition>
+    <!-- The build is x64 (Windows 11 on Arm runs it too); a 32-bit Windows
+         is told so instead of meeting the processor-type error. -->
+    <Condition Message="Snapflare needs 64-bit Windows.">Installed OR VersionNT64</Condition>
+
+    <!-- Everything travels inside the .msi itself. -->
+    <Media Id="1" EmbedCab="yes" Cabinet="media1.cab" DiskPrompt="CD-ROM #1" />
+    <Property Id="DiskPrompt" Value="Snapflare Installation" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder" Name="PFiles">
+        <Directory Id="APPLICATIONFOLDER" Name="Snapflare">
+          <Component Id="binary0" Win64="yes" Guid="*">
+            <File Id="exe0" Name="snapflare.exe" Source="$(var.CargoTargetBinDir)\snapflare.exe" DiskId="1" KeyPath="yes" />
+            <RegistryValue Root="HKLM" Key="Software\Snapflare" Name="InstallDir" Type="string" Value="[APPLICATIONFOLDER]" />
+          </Component>
+          <Component Id="License" Win64="yes" Guid="*">
+            <File Id="LicenseFile" Name="License.rtf" Source="$(sys.SOURCEFILEDIR)License.rtf" DiskId="1" KeyPath="yes" />
+          </Component>
+          <Component Id="Ffmpeg" Win64="yes" Guid="*">
+            <File Id="ffmpegExe" Name="ffmpeg.exe" Source="$(var.CargoTargetBinDir)\ffmpeg.exe" DiskId="1" KeyPath="yes" />
+          </Component>
+          <Component Id="FfmpegLicense" Win64="yes" Guid="*">
+            <File Id="ffmpegLicense" Name="FFMPEG-LICENSE.txt" Source="$(var.CargoTargetBinDir)\FFMPEG-LICENSE.txt" DiskId="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+
+      <!-- The shortcut lives in a per-user location, so its component needs
+           a per-user key path: the registry value. -->
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="ApplicationProgramsFolder" Name="Snapflare">
+          <Component Id="StartMenuShortcut" Win64="yes" Guid="DF7D96CB-2675-4E88-82C3-D617EF3C673F">
+            <!-- The ID ties Snapflare's toasts to this shortcut: without it
+                 Windows shows them with no name or logo. Must match
+                 brand::AUMID. -->
+            <Shortcut Id="SnapflareStartMenuShortcut" Name="Snapflare" Description="Fast screenshots with annotations"
+                      Target="[APPLICATIONFOLDER]snapflare.exe" WorkingDirectory="APPLICATIONFOLDER" Icon="ProductIcon.ico">
+              <ShortcutProperty Key="System.AppUserModel.ID" Value="winters27.Snapflare" />
+            </Shortcut>
+            <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" Directory="ApplicationProgramsFolder" />
+            <RegistryValue Root="HKCU" Key="Software\Snapflare\Snapflare" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+
+    <!-- One feature, always installed; only its folder can move. -->
+    <Feature Id="Binaries" Title="Application" Description="Installs Snapflare." Level="1" Display="expand"
+             ConfigurableDirectory="APPLICATIONFOLDER" Absent="disallow" AllowAdvertise="no">
+      <ComponentRef Id="binary0" />
+      <ComponentRef Id="License" />
+      <ComponentRef Id="Ffmpeg" />
+      <ComponentRef Id="FfmpegLicense" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+
+    <!--
+      Uninstall (not an upgrade): what Snapflare wrote for the person outside
+      its folder goes too, as the person who uninstalls (deferred,
+      impersonated, so HKCU is theirs): the sign-in entry and its Startup
+      apps switch, so Windows' Startup list keeps no dead "Snapflare" row; the
+      snapflare: link scheme a saved file's toast is clicked through, so no
+      link starts a removed exe; and the toasts' name and logo under
+      AppUserModelId (brand::AUMID). The app writes the scheme and the name
+      again at every start, so an upgrade, which keeps them, needs nothing.
+      Failures are ignored: a key may simply not be there. Other accounts on
+      the machine are not reached (a per-machine MSI sees only one hive):
+      theirs keep these keys, which point at nothing once the exe is gone.
+    -->
+    <SetProperty Id="CleanRunValue" Action="SetCleanRunValue" Sequence="execute" Before="CleanRunValue"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Run&quot; /v Snapflare /f">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</SetProperty>
+    <SetProperty Id="CleanStartupApproved" Action="SetCleanStartupApproved" Sequence="execute" Before="CleanStartupApproved"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run&quot; /v Snapflare /f">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</SetProperty>
+    <SetProperty Id="CleanToastLinks" Action="SetCleanToastLinks" Sequence="execute" Before="CleanToastLinks"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Classes\snapflare&quot; /f">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</SetProperty>
+    <SetProperty Id="CleanToastIdentity" Action="SetCleanToastIdentity" Sequence="execute" Before="CleanToastIdentity"
+                 Value="&quot;[System64Folder]reg.exe&quot; delete &quot;HKCU\Software\Classes\AppUserModelId\winters27.Snapflare&quot; /f">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</SetProperty>
+    <CustomAction Id="CleanRunValue" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="CleanStartupApproved" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="CleanToastLinks" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="CleanToastIdentity" BinaryKey="WixCA" DllEntry="WixQuietExec64" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CleanRunValue" Before="InstallFinalize">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CleanStartupApproved" After="CleanRunValue">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CleanToastLinks" After="CleanStartupApproved">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CleanToastIdentity" After="CleanToastLinks">REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+
+    <!-- How the app looks and links in Installed apps. There is nothing to
+         repair. ARPNOMODIFY is left to WixUI_InstallDir, which already sets
+         it; setting it here too fails the link with LGHT0091 (duplicate
+         symbol). -->
+    <Icon Id="ProductIcon.ico" SourceFile="$(sys.SOURCEFILEDIR)Snapflare.ico" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/winters27/snapflare" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/winters27/snapflare" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+
+    <!--
+      The wizard: license, install folder, confirm. Its last page has a
+      "Launch Snapflare" box, ticked, so both a first install and an in-app
+      update end with the app running in the tray instead of nothing.
+      WixShellExec with Impersonate="yes" starts it as the person who ran the
+      installer, not as the elevated installer.
+    -->
+    <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)License.rtf" />
+    <Property Id="WIXUI_INSTALLDIR" Value="APPLICATIONFOLDER" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Snapflare" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#exe0]" />
+    <CustomAction Id="LaunchSnapflare" BinaryKey="WixCA" DllEntry="WixShellExec" Execute="immediate" Impersonate="yes" />
+    <UI>
+      <UIRef Id="WixUI_InstallDir" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchSnapflare">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1</Publish>
+    </UI>
+  </Product>
+</Wix>

@@ -1,31 +1,34 @@
-# Build Framefang for Windows, macOS and Linux and publish a GitHub Release.
+# Build Snapflare for Windows and publish a GitHub Release.
 #
 # Runs when a version tag (v1.2.3) is pushed, and by hand from the Actions tab
 # (a hand run builds and keeps the files as workflow artifacts, but publishes
 # nothing).
 #
 # Release assets, named the way the in-app updater looks for them
-# (crates/framefang-app/src/updates_form.rs, pick_asset_url):
-#   Framefang.msi                            Windows installer (WiX 3, per-machine)
-#   Framefang-portable.exe                   Windows, no install: the app itself
-#   Framefang-macos-arm64.dmg                macOS, Apple silicon
-#   Framefang-macos-x64.dmg                  macOS, Intel
-#   Framefang-linux-x86_64.AppImage          Linux, one file to run
-#   Framefang-linux-x86_64-portable.tar.gz   Linux, the bare binary
-#   Framefang-linux-arm64-portable.tar.gz    Linux on ARM, the bare binary
-#   SHA256SUMS                               sha256 of each asset
+# (crates/snapflare-app/src/update_check.rs, pick_for):
+#   Snapflare.msi            Windows installer (WiX 3, per-machine)
+#   Snapflare-portable.exe   Windows, no install: the app in one file, its
+#                            FFmpeg deflated inside it
+#   floor.json               the oldest Windows build this release runs on,
+#                            {"windows_build": 17763}; the updater never
+#                            offers the release to a PC below it
+#   SHA256SUMS               sha256 of each asset
 #
-# Assets are published loose. The only archives are the Linux portables: a
-# bare Linux binary downloaded in a browser loses its executable bit, and the
-# tarball keeps it. (Up to 1.3.0 the Windows portable was a zip,
-# framefang-windows-x86_64.zip; the updater still accepts that name.)
+# Assets are published loose, and the publish job checks that exactly these
+# two were built before it writes floor.json and SHA256SUMS.
 #
-# Windows is the release: the macOS and Linux jobs may fail without stopping
-# it, and the release then carries whatever did build (a failed job shows red
-# in the run).
+# Snapflare is Windows first, so the macOS and Linux jobs below are kept but
+# turned off (`if: false`), and the release waits only on Windows. Turning
+# one back on also means adding its assets to the publish job's check.
 #
-# FFmpeg is not bundled: recording and conversion use the user's own ffmpeg,
-# or the build Framefang downloads on Windows.
+# FFmpeg is bundled on Windows: the Windows job downloads the trimmed build
+# that ffmpeg.yml published (the FFMPEG_TAG release, or the first one,
+# ffmpeg-7.1.2, until that exists), checks it against that release's
+# SHA256SUMS, and builds with SNAPFLARE_FFMPEG naming it, so
+# build.rs puts it beside snapflare.exe and stamps it into the binary; the MSI
+# installs it there. The portable exe is a second build of the same code
+# with that FFmpeg deflated inside it (--features embed-ffmpeg), which it
+# unpacks to the state folder on first need. Snapflare runs no other FFmpeg.
 #
 # Release notes come from release-notes/<tag>.md when that file exists.
 
@@ -48,34 +51,108 @@ jobs:
   windows:
     name: Windows x86_64
     runs-on: windows-latest
+    # A test that hangs ends the run here, not at GitHub's 6 hours.
+    timeout-minutes: 120
     defaults:
       run:
-        working-directory: framefang-rs
+        working-directory: snapflare-rs
+    env:
+      # Our FFmpeg build, as ffmpeg.yml's RELEASE_TAG and ZIP name it: 7.1.2
+      # with NVIDIA's and AMD's encoders. Until ffmpeg.yml has published it,
+      # the first build is bundled instead (below).
+      FFMPEG_TAG: ffmpeg-7.1.2-hw1
+      FFMPEG_ZIP: snapflare-ffmpeg-windows-x86_64.zip
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy }
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: framefang-rs }
+        with: { workspaces: snapflare-rs }
 
+      # The FFmpeg every Windows build ships, before anything compiles, so
+      # build.rs bundles and stamps this file and never one on the runner's
+      # PATH.
+      - name: Get the bundled FFmpeg
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          # Until FFMPEG_TAG is published, the first build: the ffmpeg-7.1.2
+          # release's framefang-ffmpeg-windows-x86_64.zip, which has no NVIDIA
+          # or AMD encoders. This fallback can go once the new release exists.
+          $tag, $name, $hw = $env:FFMPEG_TAG, $env:FFMPEG_ZIP, 'yes'
+          # Only GitHub's "release not found" falls back; any other failure
+          # (a network or auth error) fails the job rather than ship the old
+          # FFmpeg by accident.
+          $view = gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>&1 | Out-String
+          if ($LASTEXITCODE -ne 0) {
+            if ($view -notmatch 'release not found') { throw "couldn't ask GitHub for FFmpeg release ${tag}: $view" }
+            echo "::warning::FFmpeg release $tag is not published yet; bundling ffmpeg-7.1.2, which has no NVIDIA or AMD encoders"
+            $tag, $name, $hw = 'ffmpeg-7.1.2', 'framefang-ffmpeg-windows-x86_64.zip', 'no'
+          }
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $dir --pattern $name --pattern 'SHA256SUMS'
+          if ($LASTEXITCODE -ne 0) { throw "couldn't download $name and SHA256SUMS from $tag" }
+          $zip = Join-Path $dir $name
+          $line = Get-Content (Join-Path $dir 'SHA256SUMS') | Where-Object { $_ -match [regex]::Escape($name) } | Select-Object -First 1
+          $want = if ($line) { $line.Split(' ')[0] } else { '' }
+          $got = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower()
+          if (-not $want -or $got -ne $want.ToLower()) { throw "FFmpeg zip sha256 $got does not match SHA256SUMS ($want)" }
+          Expand-Archive -Path $zip -DestinationPath (Join-Path $dir 'x')
+          $exe = Join-Path $dir 'x\ffmpeg.exe'
+          if (-not (Test-Path $exe)) { throw "the FFmpeg zip has no ffmpeg.exe" }
+          echo "SNAPFLARE_FFMPEG=$exe" >> $env:GITHUB_ENV
+          echo "FFMPEG_LICENSE=$(Join-Path $dir 'x\LICENSE.txt')" >> $env:GITHUB_ENV
+          echo "FFMPEG_HW=$hw" >> $env:GITHUB_ENV
+          "Bundling $name from $tag"
+
+      # The clippy gate: snapflare-rs/clippy.toml is the only configuration,
+      # so nothing in the environment may point clippy elsewhere.
+      - name: Clippy
+        run: |
+          Remove-Item Env:CLIPPY_CONF_DIR -ErrorAction SilentlyContinue
+          cargo clippy --workspace --all-targets --locked
+
+      # Debug, not --release: the child-mode tests' stand-ins for dialogs exist
+      # only in debug builds, so those tests run only there.
       - name: Test
-        run: cargo test --workspace --release
+        run: cargo test --workspace --locked
 
       - name: Build
-        run: cargo build --release --bin framefang
+        run: cargo build --release --bin snapflare
 
-      - name: Check the version matches the tag
-        if: startsWith(github.ref, 'refs/tags/v')
+      # The build put the downloaded FFmpeg beside the binary (and stamped
+      # it); the MSI takes both files from there.
+      - name: Check the bundled FFmpeg
         shell: pwsh
         run: |
-          $tag = "${{ github.ref_name }}".TrimStart('v')
+          $beside = 'target\release\ffmpeg.exe'
+          if (-not (Test-Path $beside)) { throw "build.rs put no ffmpeg.exe beside snapflare.exe" }
+          if ((Get-FileHash $beside).Hash -ne (Get-FileHash $env:SNAPFLARE_FFMPEG).Hash) { throw "$beside is not the downloaded FFmpeg" }
+          & $beside -hide_banner -version | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0) { throw "the bundled FFmpeg does not run" }
+          # The encoders the app's probe can try: Media Foundation's in every
+          # build, NVIDIA's and AMD's in ours from ffmpeg-7.1.2-hw1 on.
+          $encoders = & $beside -hide_banner -encoders | Out-String
+          $need = @('h264_mf') + $(if ($env:FFMPEG_HW -eq 'yes') { @('h264_nvenc', 'h264_amf') } else { @() })
+          foreach ($e in $need) { if ($encoders -notmatch "\s$e\s") { throw "the bundled FFmpeg has no $e encoder" } }
+          "Encoders present: $($need -join ', ')"
+          Copy-Item $env:FFMPEG_LICENSE target\release\FFMPEG-LICENSE.txt
+
+      # The tag matches Cargo.toml, and the version is above 1.7.1: this
+      # repo's releases v1.0.0 to v1.7.1 already exist (the app's earlier
+      # name), so a lower tag would clash with one of them or never be the
+      # newest release the updater reads.
+      - name: Check the version
+        shell: pwsh
+        run: |
           $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
-          if ($tag -ne $ver) { throw "Tag v$tag does not match Cargo.toml version $ver" }
-
-      - name: Stage the portable exe
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item target\release\framefang.exe dist\Framefang-portable.exe
+          if ([version]$ver -le [version]'1.7.1') { throw "Version $ver must be above 1.7.1, the last release already in this repo" }
+          if ("${{ github.ref }}".StartsWith('refs/tags/v')) {
+            $tag = "${{ github.ref_name }}".TrimStart('v')
+            if ($tag -ne $ver) { throw "Tag v$tag does not match Cargo.toml version $ver" }
+          }
 
       # WiX 3.14.1 from the WiX project's own release, so the build does not
       # depend on what the runner image happens to have installed.
@@ -93,26 +170,48 @@ jobs:
       - name: Install cargo-wix
         run: cargo install cargo-wix --locked --version 0.3.9
 
-      - name: Build Framefang.msi
+      - name: Build Snapflare.msi
         shell: pwsh
         run: |
-          cargo wix --package framefang-app `
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          cargo wix --package snapflare `
                     --no-build `
                     --nocapture `
                     --include wix\main.wxs `
-                    --output dist\Framefang.msi
+                    --output dist\Snapflare.msi
+
+      # The portable exe is one file that records and converts too: the same
+      # build with the FFmpeg deflated inside it (embed-ffmpeg), unpacked to
+      # %LOCALAPPDATA%\Snapflare\ffmpeg on first need. Built after the MSI,
+      # which took the plain snapflare.exe, so the MSI never carries two.
+      - name: Build the portable exe
+        shell: pwsh
+        run: |
+          $plain = (Get-Item target\release\snapflare.exe).Length
+          cargo build --release --bin snapflare --features embed-ffmpeg
+          if ($LASTEXITCODE -ne 0) { throw "the portable build failed" }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target\release\snapflare.exe dist\Snapflare-portable.exe
+          $portable = (Get-Item dist\Snapflare-portable.exe).Length
+          $ffmpeg = (Get-Item target\release\ffmpeg.exe).Length
+          "snapflare.exe $plain bytes, Snapflare-portable.exe $portable bytes, FFmpeg $ffmpeg bytes unpacked"
+          if ($portable -lt $plain + $ffmpeg / 4) { throw "Snapflare-portable.exe carries no FFmpeg" }
 
       - uses: actions/upload-artifact@v7
         with:
-          name: framefang-windows
+          name: snapflare-windows
           path: |
-            framefang-rs/dist/Framefang.msi
-            framefang-rs/dist/Framefang-portable.exe
+            snapflare-rs/dist/Snapflare.msi
+            snapflare-rs/dist/Snapflare-portable.exe
           if-no-files-found: error
 
   # ── Linux: the bare binary as a tarball, on x86_64 and ARM ─────────────────
+  # Assets: Snapflare-linux-<arch>-portable.tar.gz (a tarball, since a bare
+  # binary downloaded in a browser loses its executable bit).
   linux:
     name: Linux ${{ matrix.arch }}
+    # Off: Snapflare is Windows first (Brandon 2026-11-25).
+    if: false
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -122,12 +221,12 @@ jobs:
           - { arch: arm64,  runner: ubuntu-24.04-arm }
     defaults:
       run:
-        working-directory: framefang-rs
+        working-directory: snapflare-rs
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: framefang-rs }
+        with: { workspaces: snapflare-rs }
 
       # X11 / Wayland windows and capture, the GTK tray, D-Bus portals,
       # PipeWire screen recording (bindgen needs clang), udev, and xdo for
@@ -148,35 +247,39 @@ jobs:
         run: cargo test --workspace --release
 
       - name: Build
-        run: cargo build --release --bin framefang
+        run: cargo build --release --bin snapflare
 
+      # The tarball holds snapflare/snapflare.
       - name: Stage the portable tarball
         run: |
           set -eux
-          mkdir -p dist/framefang
-          cp target/release/framefang dist/framefang/
-          chmod +x dist/framefang/framefang
-          cp ../dist/linux/framefang.desktop dist/framefang/
-          cp ../icons/linux_hicolor/256x256/apps/framefang.png dist/framefang/
-          tar -czf "dist/Framefang-linux-${{ matrix.arch }}-portable.tar.gz" -C dist framefang
+          mkdir -p dist/snapflare
+          cp target/release/snapflare dist/snapflare/
+          chmod +x dist/snapflare/snapflare
+          cp ../dist/linux/snapflare.desktop dist/snapflare/
+          cp ../icons/linux_hicolor/256x256/apps/snapflare.png dist/snapflare/
+          tar -czf "dist/Snapflare-linux-${{ matrix.arch }}-portable.tar.gz" -C dist snapflare
 
       - uses: actions/upload-artifact@v7
         with:
-          name: framefang-linux-${{ matrix.arch }}
-          path: framefang-rs/dist/Framefang-linux-${{ matrix.arch }}-portable.tar.gz
+          name: snapflare-linux-${{ matrix.arch }}
+          path: snapflare-rs/dist/Snapflare-linux-${{ matrix.arch }}-portable.tar.gz
           if-no-files-found: error
 
   # ── Linux AppImage, repackaged from the x86_64 tarball ─────────────────────
+  # Asset: Snapflare-linux-x86_64.AppImage.
   appimage:
     name: Linux AppImage
     needs: linux
+    # Off: Snapflare is Windows first (Brandon 2026-11-25).
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
       - uses: actions/download-artifact@v8
         with:
-          name: framefang-linux-x86_64
+          name: snapflare-linux-x86_64
           path: dl
 
       - name: Get appimagetool
@@ -190,33 +293,36 @@ jobs:
       - name: Assemble the AppDir
         run: |
           set -eux
-          tar -xzf dl/Framefang-linux-x86_64-portable.tar.gz -C dl
-          APPDIR=Framefang.AppDir
-          install -Dm0755 dl/framefang/framefang "$APPDIR/usr/bin/framefang"
+          tar -xzf dl/Snapflare-linux-x86_64-portable.tar.gz -C dl
+          APPDIR=Snapflare.AppDir
+          install -Dm0755 dl/snapflare/snapflare "$APPDIR/usr/bin/snapflare"
           install -Dm0755 dist/appimage/AppRun "$APPDIR/AppRun"
-          install -Dm0644 dist/linux/framefang.desktop "$APPDIR/usr/share/applications/framefang.desktop"
-          cp dist/linux/framefang.desktop "$APPDIR/framefang.desktop"
-          install -Dm0644 icons/linux_hicolor/256x256/apps/framefang.png \
-            "$APPDIR/usr/share/icons/hicolor/256x256/apps/framefang.png"
-          cp icons/linux_hicolor/256x256/apps/framefang.png "$APPDIR/framefang.png"
-          cp "$APPDIR/framefang.png" "$APPDIR/.DirIcon"
+          install -Dm0644 dist/linux/snapflare.desktop "$APPDIR/usr/share/applications/snapflare.desktop"
+          cp dist/linux/snapflare.desktop "$APPDIR/snapflare.desktop"
+          install -Dm0644 icons/linux_hicolor/256x256/apps/snapflare.png \
+            "$APPDIR/usr/share/icons/hicolor/256x256/apps/snapflare.png"
+          cp icons/linux_hicolor/256x256/apps/snapflare.png "$APPDIR/snapflare.png"
+          cp "$APPDIR/snapflare.png" "$APPDIR/.DirIcon"
 
       - name: Build the AppImage
         run: |
           ARCH=x86_64 ./appimagetool --appimage-extract-and-run \
-            Framefang.AppDir Framefang-linux-x86_64.AppImage
+            Snapflare.AppDir Snapflare-linux-x86_64.AppImage
 
       - uses: actions/upload-artifact@v7
         with:
-          name: framefang-linux-appimage
-          path: Framefang-linux-x86_64.AppImage
+          name: snapflare-linux-appimage
+          path: Snapflare-linux-x86_64.AppImage
           if-no-files-found: error
 
-  # ── macOS: Framefang.app in a drag-to-Applications .dmg ────────────────────
-  # Not signed or notarized: the first launch goes through System Settings >
-  # Privacy & Security > Open Anyway.
+  # ── macOS: Snapflare.app in a drag-to-Applications .dmg ────────────────────
+  # Assets: Snapflare-macos-arm64.dmg and Snapflare-macos-x64.dmg. Not signed
+  # or notarized: the first launch goes through System Settings > Privacy &
+  # Security > Open Anyway.
   macos:
     name: macOS ${{ matrix.label }}
+    # Off: Snapflare is Windows first (Brandon 2026-11-25).
+    if: false
     runs-on: macos-latest
     strategy:
       fail-fast: false
@@ -226,14 +332,14 @@ jobs:
           - { target: x86_64-apple-darwin,  label: x64 }
     defaults:
       run:
-        working-directory: framefang-rs
+        working-directory: snapflare-rs
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
-        with: { workspaces: framefang-rs }
+        with: { workspaces: snapflare-rs }
 
       # The runner is Apple silicon, so only the arm64 build can run tests.
       - name: Test
@@ -241,7 +347,7 @@ jobs:
         run: cargo test --workspace --release
 
       - name: Build
-        run: cargo build --release --bin framefang --target ${{ matrix.target }}
+        run: cargo build --release --bin snapflare --target ${{ matrix.target }}
 
       - name: Version
         id: ver
@@ -250,10 +356,10 @@ jobs:
           else v=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -1); fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      - name: Assemble Frame Fang.app
+      - name: Assemble Snapflare.app
         run: |
           sh ../dist/macos/make-app.sh \
-            --binary "target/${{ matrix.target }}/release/framefang" \
+            --binary "target/${{ matrix.target }}/release/snapflare" \
             --version "${{ steps.ver.outputs.version }}" \
             --arch "${{ matrix.label }}" \
             --out-dir dist
@@ -265,31 +371,36 @@ jobs:
           brew install create-dmg
           set +e
           create-dmg \
-            --volname "Frame Fang" \
+            --volname "Snapflare" \
             --window-size 500 320 \
             --icon-size 96 \
-            --icon "Frame Fang.app" 125 125 \
+            --icon "Snapflare.app" 125 125 \
             --app-drop-link 375 125 \
-            "dist/Framefang-macos-${{ matrix.label }}.dmg" \
-            "dist/Frame Fang.app"
+            "dist/Snapflare-macos-${{ matrix.label }}.dmg" \
+            "dist/Snapflare.app"
           rc=$?
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 2 ]; then exit "$rc"; fi
-          test -f "dist/Framefang-macos-${{ matrix.label }}.dmg"
+          test -f "dist/Snapflare-macos-${{ matrix.label }}.dmg"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: framefang-macos-${{ matrix.label }}
-          path: framefang-rs/dist/Framefang-macos-${{ matrix.label }}.dmg
+          name: snapflare-macos-${{ matrix.label }}
+          path: snapflare-rs/dist/Snapflare-macos-${{ matrix.label }}.dmg
           if-no-files-found: error
 
-  # ── Publish: Windows must have built; the rest go out if they did ──────────
+  # ── Publish: only on a tag, after the Windows build ───────────────────────
   release:
     name: Publish release
-    needs: [ windows, linux, appimage, macos ]
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.windows.result == 'success'
+    needs: windows
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      # The oldest Windows build this release runs on (Windows 10 1809).
+      # Raise it here, in brand::WINDOWS_FLOOR and in main.wxs's
+      # LaunchCondition together (a test checks they agree).
+      WINDOWS_FLOOR: 17763
     steps:
       - uses: actions/checkout@v7
 
@@ -299,6 +410,26 @@ jobs:
         with:
           path: assets
           merge-multiple: true
+
+      # Exactly the files the updater looks for, nothing missing or extra.
+      - name: Check the assets
+        working-directory: assets
+        run: |
+          set -eu
+          printf '%s\n' Snapflare-portable.exe Snapflare.msi > ../expected.txt
+          ls -1 | LC_ALL=C sort > ../published.txt
+          if ! diff -u ../expected.txt ../published.txt; then
+            echo "the release assets are not exactly Snapflare.msi and Snapflare-portable.exe"; exit 1
+          fi
+
+      # The updater reads it before offering the release: a PC below this
+      # build is told its version is the last for it.
+      - name: The Windows floor
+        working-directory: assets
+        run: |
+          set -eu
+          printf '{"windows_build": %s}\n' "$WINDOWS_FLOOR" > floor.json
+          cat floor.json
 
       - name: Checksums
         working-directory: assets
@@ -318,8 +449,8 @@ jobs:
             exit 0
           fi
           notes="release-notes/${TAG}.md"
-          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --notes "Frame Fang ${TAG}"; fi
+          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --notes "Snapflare ${TAG}"; fi
           gh release create "$TAG" \
-            --title "Frame Fang ${TAG}" \
+            --title "Snapflare ${TAG}" \
             "$@" \
             assets/*

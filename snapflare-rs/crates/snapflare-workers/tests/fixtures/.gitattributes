@@ -1,0 +1,2 @@
+# The crash model and its outputs stay byte for byte as the model wrote them, on every checkout.
+* -text
