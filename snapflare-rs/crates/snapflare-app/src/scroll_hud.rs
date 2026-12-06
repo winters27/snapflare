@@ -176,7 +176,6 @@ impl ScrollHud {
         crate::toast::set_opacity(&window, 255);
         #[cfg(windows)]
         let _ = crate::recording_indicator::exclude_from_capture(&window);
-        crate::window_shape::strip_frame(&window);
         crate::window_shape::apply(&window, &shape(place, false));
         crate::reveal::cloak(&window);
         window.set_visible(true);

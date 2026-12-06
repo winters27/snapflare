@@ -182,6 +182,12 @@ impl Overlay {
     pub fn set_hidden(&mut self, hidden: bool) {
         self.window.set_visible(!hidden);
         if hidden { return; }
+        // winit's `set_visible(true)` re-applies `WS_CAPTION | WS_BORDER` on
+        // Windows; strip them again and force `redraw` to re-apply the region.
+        if self.is_editor() && crate::window_shape::supported() {
+            crate::window_shape::strip_frame(&self.window);
+            self.cut.clear();
+        }
         // Keys let go while the dialog had the keyboard never reached this
         // window; Shift or Ctrl would otherwise still read as held.
         self.mods = ModifiersState::empty();

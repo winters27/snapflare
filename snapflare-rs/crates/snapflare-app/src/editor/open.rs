@@ -245,6 +245,13 @@ impl Overlay {
         if let Some((_, size)) = windowed {
             let want = PhysicalSize::new(size.0.max(1), size.1.max(1));
             if window.inner_size() != want { let _ = window.request_inner_size(want); }
+            // Strip Win32 caption/border styles AFTER `set_visible(true)` and
+            // `request_inner_size` (winit's `apply_diff` rewrites `GWL_STYLE`
+            // back to `WS_CAPTION | WS_BORDER` on flag changes) and BEFORE the
+            // first `redraw()` applies `SetWindowRgn`, while still cloaked.
+            if crate::window_shape::supported() {
+                crate::window_shape::strip_frame(&window);
+            }
         }
         let keep_size = windowed.map_or_else(|| window.inner_size(), |(_, s)| PhysicalSize::new(s.0.max(1), s.1.max(1)));
         let window_ui = snapflare_core::dpi::sanitize_scale(window.scale_factor() as f32);
@@ -511,15 +518,11 @@ fn open_window(
     #[cfg(windows)]
     let attrs = {
         use winit::platform::windows::WindowAttributesExtWindows;
-        attrs.with_skip_taskbar(windowed.is_none())
+        let attrs = attrs.with_skip_taskbar(windowed.is_none());
+        if windowed.is_some() { attrs.with_undecorated_shadow(false) } else { attrs }
     };
     let window = Rc::new(loop_target.create_window(attrs).map_err(|e| anyhow!("could not open the capture window: {e}"))?);
     snapflare_core::stages::mark("window");
-    // Strip Win32 caption/border styles on the shaped editor window so
-    // `SetWindowRgn` never wakes up Windows' classic non-client titlebar.
-    if windowed.is_some() && crate::window_shape::supported() {
-        crate::window_shape::strip_frame(&window);
-    }
     // Several WMs only apply size and position once the window is mapped,
     // whatever the request asked; ask again (a no-op when it already fits).
     if spans_union {

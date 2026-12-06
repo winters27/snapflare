@@ -100,11 +100,13 @@ pub fn bounded(rects: Vec<Rect>) -> Vec<Rect> {
 }
 
 /// Windows: strip Win32 caption/border styles (`WS_CAPTION`, `WS_THICKFRAME`,
-/// `WS_EX_WINDOWEDGE`, `WS_EX_DLGMODALFRAME`) from a shaped window before
-/// `SetWindowRgn` runs. `winit` creates undecorated windows with `WS_CAPTION`
-/// for DWM shadows, and `SetWindowRgn` disables DWM non-client composition,
-/// causing Windows' classic GDI non-client painter to draw a classic
-/// "Snapflare" titlebar across the top of the editor on focus/paint events.
+/// `WS_EX_WINDOWEDGE`, `WS_EX_DLGMODALFRAME`) from a shaped editor window
+/// AFTER `winit`'s `set_visible(true)` (which rewrites `GWL_STYLE` back to
+/// `WS_CAPTION | WS_BORDER` inside `WindowState::apply_diff`) and BEFORE
+/// `SetWindowRgn` runs. Calling this before `set_visible(true)` gets undone by
+/// `winit`, and on a `WS_EX_LAYERED` shaped window (`ScrollHud`) that
+/// `SWP_FRAMECHANGED` transition breaks the region cutout and paints classic
+/// blue non-client chrome.
 #[cfg(windows)]
 pub fn strip_frame(window: &winit::window::Window) {
     use windows::Win32::Foundation::HWND;
@@ -128,15 +130,17 @@ pub fn strip_frame(window: &winit::window::Window) {
         if clean_ex != ex {
             let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, clean_ex as i32);
         }
-        let _ = SetWindowPos(
-            hwnd,
-            None,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-        );
+        if clean != style || clean_ex != ex {
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
     }
 }
 
