@@ -126,6 +126,21 @@ impl Overlay {
         Ok(me)
     }
 
+    /// Restore annotations carried back from an unpinned screenshot: each mark
+    /// is translated from picture `(0, 0)` into this editor's canvas coordinates
+    /// and step numbering picks up after the highest restored step.
+    pub fn restore_ink(&mut self, ink: Vec<Annotation>) {
+        if ink.is_empty() { return; }
+        let (ox, oy) = self.picture.or(self.selection).map_or((0, 0), |r| (r.0, r.1));
+        for a in ink {
+            if let snapflare_core::annotation::AnnotationKind::Step { number, .. } = &a.kind {
+                self.next_step = self.next_step.max(number.saturating_add(1));
+            }
+            self.ink.push(snapflare_core::edit::translated(&a, ox as f32, oy as f32));
+        }
+        self.redraw();
+    }
+
     /// What both editor windows share: the canvas in a window at `pos`, the
     /// picture locked in as the selection, and no tool in hand, so the
     /// picture is the window's handle until one is picked and no flyout
@@ -298,7 +313,6 @@ impl Overlay {
             cooling: None,
             confirm: None,
             opened_at: Instant::now(),
-            panels_since: None,
             bar_since: None,
             timed_drawn: super::hover::TimedLook::default(),
             ink_tool: if super::flyout::has_colors(tool) { tool } else { Tool::Pen },
@@ -501,6 +515,11 @@ fn open_window(
     };
     let window = Rc::new(loop_target.create_window(attrs).map_err(|e| anyhow!("could not open the capture window: {e}"))?);
     snapflare_core::stages::mark("window");
+    // Strip Win32 caption/border styles on the shaped editor window so
+    // `SetWindowRgn` never wakes up Windows' classic non-client titlebar.
+    if windowed.is_some() && crate::window_shape::supported() {
+        crate::window_shape::strip_frame(&window);
+    }
     // Several WMs only apply size and position once the window is mapped,
     // whatever the request asked; ask again (a no-op when it already fits).
     if spans_union {

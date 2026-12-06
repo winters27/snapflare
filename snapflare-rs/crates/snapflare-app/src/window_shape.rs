@@ -99,6 +99,50 @@ pub fn bounded(rects: Vec<Rect>) -> Vec<Rect> {
     vec![around]
 }
 
+/// Windows: strip Win32 caption/border styles (`WS_CAPTION`, `WS_THICKFRAME`,
+/// `WS_EX_WINDOWEDGE`, `WS_EX_DLGMODALFRAME`) from a shaped window before
+/// `SetWindowRgn` runs. `winit` creates undecorated windows with `WS_CAPTION`
+/// for DWM shadows, and `SetWindowRgn` disables DWM non-client composition,
+/// causing Windows' classic GDI non-client painter to draw a classic
+/// "Snapflare" titlebar across the top of the editor on focus/paint events.
+#[cfg(windows)]
+pub fn strip_frame(window: &winit::window::Window) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetWindowLongW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_CAPTION, WS_EX_DLGMODALFRAME, WS_EX_WINDOWEDGE, WS_THICKFRAME,
+    };
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
+    let hwnd = HWND(h.hwnd.get() as *mut core::ffi::c_void);
+    unsafe {
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        let clean = style & !(WS_CAPTION.0 | WS_THICKFRAME.0);
+        if clean != style {
+            let _ = SetWindowLongW(hwnd, GWL_STYLE, clean as i32);
+        }
+        let ex = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+        let clean_ex = ex & !(WS_EX_WINDOWEDGE.0 | WS_EX_DLGMODALFRAME.0);
+        if clean_ex != ex {
+            let _ = SetWindowLongW(hwnd, GWL_EXSTYLE, clean_ex as i32);
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn strip_frame(_window: &winit::window::Window) {}
+
 /// Applies `rects` as the window's shape. An empty list leaves the window
 /// whole rather than invisible.
 #[cfg(windows)]

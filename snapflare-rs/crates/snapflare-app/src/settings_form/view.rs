@@ -336,6 +336,8 @@ impl State {
         let d = &self.draft;
         match t {
             Toggle::CloseAfterCopy => d.close_after_copy,
+            Toggle::ResizableSelection => d.resizable_selection,
+            Toggle::ConfirmOnClose => d.confirm_on_close,
             Toggle::StartWithOs => d.start_with_windows,
             Toggle::CheckUpdates => d.check_for_updates,
             Toggle::CaptureCursor => d.capture_cursor,
@@ -776,6 +778,8 @@ impl SettingsView {
                 let d = &mut self.st.draft;
                 match t {
                     Toggle::CloseAfterCopy => d.close_after_copy ^= true,
+                    Toggle::ResizableSelection => d.resizable_selection ^= true,
+                    Toggle::ConfirmOnClose => d.confirm_on_close ^= true,
                     Toggle::StartWithOs => d.start_with_windows ^= true,
                     Toggle::CheckUpdates => d.check_for_updates ^= true,
                     Toggle::CaptureCursor => d.capture_cursor ^= true,

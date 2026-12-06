@@ -76,6 +76,7 @@ fn settings(roots: &Roots) -> snapflare_core::AppSettings {
         auto_copy: true,
         open_editor: true,
         close_after_copy: true,
+        resizable_selection: false,
         keep_recent: true,
         capture_cursor: false,
         check_for_updates: false,

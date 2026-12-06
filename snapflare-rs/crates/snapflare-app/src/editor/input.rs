@@ -758,11 +758,12 @@ impl Overlay {
         } else if self.state == State::Ready && !self.mode.locked() {
             // A live region on the frozen desktop: clear it and its ink.
             // (A locked selection has no "no region" to fall back to, so
-            // there Esc closes instead.) With nothing to lose it clears at
-            // once.
-            if self.ink.is_empty() { return self.discard(Discard::Region); }
+            // there Esc closes instead.) With nothing to lose (or when Esc
+            // confirmation is turned off) it clears at once.
+            if self.ink.is_empty() || !self.settings.confirm_on_close { return self.discard(Discard::Region); }
             self.confirm = Some(Discard::Region);
         } else if self.has_unsaved_work() {
+            if !self.settings.confirm_on_close { return self.discard(Discard::Session); }
             self.confirm = Some(Discard::Session);
         } else {
             return Out::Cancelled;
@@ -814,10 +815,12 @@ impl Overlay {
         !self.ink.is_empty() || self.draft.is_some() || self.history.holds_recoverable_work()
     }
 
-    /// The Close button and the window manager's close: they ask, never
-    /// destroy. With nothing to lose the overlay simply closes.
+    /// The Close button and the window manager's close: they ask when
+    /// `confirm_on_close` is on; with nothing to lose or confirmation off,
+    /// the overlay closes directly.
     fn request_close(&mut self) -> OverlayOutcome {
         if !self.has_unsaved_work() { return Out::Cancelled; }
+        if !self.settings.confirm_on_close { return self.discard(Discard::Session); }
         self.confirm = Some(Discard::Session);
         self.repaint();
         Out::Continue

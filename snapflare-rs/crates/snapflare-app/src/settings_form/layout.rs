@@ -165,7 +165,10 @@ pub(crate) fn after_label(a: AfterCapture) -> &'static str {
 
 /// A switch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Toggle { CloseAfterCopy, StartWithOs, CheckUpdates, CaptureCursor, KeepRecent, Tracks, Clicks, RecordCursor }
+pub(crate) enum Toggle {
+    CloseAfterCopy, ResizableSelection, ConfirmOnClose, StartWithOs, CheckUpdates, CaptureCursor, KeepRecent, Tracks,
+    Clicks, RecordCursor,
+}
 
 /// A value a row shows in its control's place, with no control.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -567,6 +570,8 @@ pub(crate) fn build(page: Page, facts: Facts, keys: &dyn Fn(HotkeyAction) -> Vec
                 picture.push(("Include the mouse pointer", Sub::None, vec![C::Switch(Toggle::CaptureCursor)]));
             }
             picture.push(("Frame", Sub::Text("Around images you save or copy"), vec![C::Seg(Seg::Frame)]));
+            picture.push(("Resize selection before editing", Sub::Text("Keep handles on screen so you can adjust the area"), vec![C::Switch(Toggle::ResizableSelection)]));
+            picture.push(("Confirm before discarding", Sub::Text("Ask before Esc or Close throws away unsaved marks"), vec![C::Switch(Toggle::ConfirmOnClose)]));
             group(&mut l, &mut y, "The picture", picture, ROW_H);
             group(&mut l, &mut y, "QR codes", vec![
                 ("Links in QR codes", Sub::HoldLine(Hold::Qr), vec![C::Seg(Seg::QrLinks)]),

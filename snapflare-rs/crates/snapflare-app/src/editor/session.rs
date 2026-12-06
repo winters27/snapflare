@@ -363,7 +363,14 @@ impl Overlay {
                     return OverlayOutcome::Copied(crop(&self.shot, r));
                 }
             }
-            if let Some(handed) = self.hand_off() { return handed; }
+            if !self.settings.resizable_selection {
+                if let Some(handed) = self.hand_off() { return handed; }
+            } else if self.settings.after_capture() == snapflare_core::settings::AfterCapture::CopyAndEdit && !switch {
+                if let Some(r) = self.selection_in_bitmap() {
+                    self.repaint();
+                    return OverlayOutcome::CopiedOpen(crop(&self.shot, r));
+                }
+            }
         }
         self.repaint();
         OverlayOutcome::Continue
@@ -469,9 +476,19 @@ impl Overlay {
     /// the framebuffer's origin (negative on a monitor left of or above the
     /// primary), or through where the editor window is now.
     pub(super) fn commit_as_pin(&mut self) -> OverlayOutcome {
-        let Some((x, y, _, _)) = self.selection else { return OverlayOutcome::Continue };
-        let at = vdesk::frame_to_virtual(self.window_origin(), (x, y));
-        self.compose_final().map_or(OverlayOutcome::Continue, |img| OverlayOutcome::Pinned(img, at))
+        let Some(sel) = self.selection else { return OverlayOutcome::Continue };
+        let at = vdesk::frame_to_virtual(self.window_origin(), (sel.0, sel.1));
+        let Some(rendered) = self.compose_final() else { return OverlayOutcome::Continue };
+        let source = (!self.ink.is_empty()).then(|| {
+            let base = crop(&self.shot, vdesk::frame_rect_to_bitmap(self.desktop.origin(), self.frame_origin, sel));
+            let (dx, dy) = (-sel.0 as f32, -sel.1 as f32);
+            let ink = self.ink.iter()
+                .filter(|a| self.shows(a))
+                .map(|a| snapflare_core::edit::translated(a, dx, dy))
+                .collect();
+            Box::new(crate::pin::PinEditable { base, ink })
+        });
+        OverlayOutcome::Pinned(crate::pin::PinPayload { rendered, source }, at)
     }
 }
 

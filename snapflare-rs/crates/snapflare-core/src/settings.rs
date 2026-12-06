@@ -258,6 +258,15 @@ pub struct AppSettings {
     /// more marks. A settings file from before keeps the value it states.
     pub close_after_copy: bool,
 
+    /// Keep the capture screen open after dragging a region so you can drag
+    /// its handles to resize anywhere on screen (LightShot-style) while
+    /// annotating. Off: hand off immediately to a detached editor window.
+    pub resizable_selection: bool,
+
+    /// Ask before Esc or Close discards unsaved annotations. Off: Esc and
+    /// Close discard immediately without a confirmation bar.
+    pub confirm_on_close: bool,
+
     /// What a region capture does when the drag is let go: open the editor
     /// (the default), or put the picture on the clipboard and close.
     pub open_editor: bool,
@@ -652,6 +661,8 @@ impl Default for AppSettings {
             open_editor: true,
             auto_copy: false,
             close_after_copy: true,
+            resizable_selection: true,
+            confirm_on_close: true,
             scroll_after_capture: AfterCapture::CopyAndEdit.name().to_owned(),
             switch_key: SwitchKey::Shift.name(),
             qr_switch_key: SwitchKey::Ctrl.name(),
@@ -1083,7 +1094,7 @@ mod tests {
         "RecordArea", "RecordFps", "RecordSize", "RecordQuality", "RecordEncoder", "RecordContainer", "RecordGifFps",
         "RecordGifWidth", "RecordMicId", "RecordMicName", "RecordTracks", "RecordAudioKbps", "RecordCountdown",
         "RecordClicks", "RecordCursor", "RecordHotkeyFollowsSound", "RecordAreaNoticePending",
-        "RecordHotkeyNoticePending"];
+        "RecordHotkeyNoticePending", "ResizableSelection", "ConfirmOnClose"];
 
     /// Keys 1.6.2 wrote that this version no longer does: Snapflare runs
     /// only the FFmpeg it ships, so a chosen FFmpeg path is dropped.

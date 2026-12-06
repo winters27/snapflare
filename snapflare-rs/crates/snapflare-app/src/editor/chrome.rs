@@ -558,15 +558,17 @@ pub(super) fn wrap_notice(lines: &[&str], max_w: i32) -> Vec<String> {
     out
 }
 
-/// Where a notice goes and the lines it shows. In the editor window
-/// (`picture` given): 12 px inside the picture's top, centered, when it
-/// fits there; else at the top of the window clear of the tool `column`,
-/// or failing that in the room beside the column, wrapped to it. Over a
-/// capture: 36 px down `space` (the selection's monitor), centered. Placed
-/// by the picture or the monitor, never the pointer, so it holds still
-/// while shown. `None` when it can't fit.
+/// Where a notice goes and the lines it shows. When a `picture` / selection is
+/// given, the notice floats **above** it (clear of the screenshot and clear of
+/// the tool `column`) whenever `space` has room there; otherwise beside the
+/// column when the picture is tiny, or as a last resort (when the picture
+/// reaches the top edge of `space`) 12 px inside its top. With no `picture`,
+/// 36 px down `space`, centered. Placed by the picture or the monitor, never
+/// the pointer, so it holds still while shown. `None` when it can't fit.
 pub(super) fn place_notice(lines: &[&str], picture: Option<Rect4>, column: Option<Rect4>, space: Rect4, frame: (i32, i32)) -> Option<(Vec<String>, Rect4)> {
     const INSET: i32 = 12;
+    const GAP: i32 = 10;
+    const PAD: i32 = 8;
     if lines.is_empty() { return None; }
     let sized = |shown: Vec<String>| {
         let refs: Vec<&str> = shown.iter().map(String::as_str).collect();
@@ -578,13 +580,48 @@ pub(super) fn place_notice(lines: &[&str], picture: Option<Rect4>, column: Optio
         let (x, y) = notice_spot(space, (w, h), frame)?;
         return Some((shown, (x, y, w, h)));
     };
+    let clear_of = |r: Rect4| column.is_none_or(|c| !(r.0 < c.0 + c.2 && c.0 < r.0 + r.2 && r.1 < c.1 + c.3 && c.1 < r.1 + r.3));
+    let in_bounds = |r: Rect4| {
+        r.0 >= space.0 + PAD && r.1 >= space.1 + PAD
+            && r.0 + r.2 <= space.0 + space.2 - PAD && r.1 + r.3 <= space.1 + space.3 - PAD
+            && r.0 >= 0 && r.1 >= 0 && r.0 + r.2 <= frame.0 && r.1 + r.3 <= frame.1
+    };
+
+    // Priority 1: cleanly above the screenshot, never covering it.
+    let above_room = pic.1 - GAP - (space.1 + PAD);
+    if above_room > 0 {
+        let max_w = (space.2 - 2 * PAD).min(frame.0 - 2 * PAD);
+        for shown in [lines.iter().map(|l| (*l).to_owned()).collect(), wrap_notice(lines, pic.2.max(320).min(max_w))] {
+            let (shown, (w, h)) = sized(shown);
+            if h > above_room || w > max_w { continue; }
+            let lo_x = (space.0 + PAD).max(PAD);
+            let hi_x = ((space.0 + space.2 - PAD).min(frame.0 - PAD) - w).max(lo_x);
+            let cx = (pic.0 + (pic.2 - w) / 2).clamp(lo_x, hi_x);
+            let y = pic.1 - GAP - h;
+            let cand = (cx, y, w, h);
+            if in_bounds(cand) && clear_of(cand) { return Some((shown, cand)); }
+            // If a tall tool column overlaps horizontally above a short picture,
+            // slide to the clear side of the column while staying above `pic`.
+            if let Some(col) = column {
+                let left_x = col.0 - GAP - w;
+                let right_x = col.0 + col.2 + GAP;
+                for alt_x in [left_x, right_x] {
+                    let alt = (alt_x, y, w, h);
+                    if in_bounds(alt) && clear_of(alt) { return Some((shown, alt)); }
+                }
+            }
+        }
+    }
+
+    // Priority 2: when there is no room above a full-height picture, fall back
+    // inside its top edge (never clipped), or beside the column for tiny ones.
     for shown in [lines.iter().map(|l| (*l).to_owned()).collect(), wrap_notice(lines, pic.2 - 2 * INSET)] {
         let (shown, (w, h)) = sized(shown);
         if w + 2 * INSET <= pic.2 && h + 2 * INSET <= pic.3 {
-            return Some((shown, (pic.0 + (pic.2 - w) / 2, pic.1 + INSET, w, h)));
+            let cand = (pic.0 + (pic.2 - w) / 2, pic.1 + INSET, w, h);
+            if clear_of(cand) { return Some((shown, cand)); }
         }
     }
-    let clear_of = |r: Rect4| column.is_none_or(|c| !(r.0 < c.0 + c.2 && c.0 < r.0 + r.2 && r.1 < c.1 + c.3 && c.1 < r.1 + r.3));
     let (shown, (w, h)) = sized(wrap_notice(lines, frame.0 - 16));
     let top = ((frame.0 - w) / 2, 8, w, h);
     if w + 16 <= frame.0 && h + 16 <= frame.1 && clear_of(top) { return Some((shown, top)); }
@@ -1123,10 +1160,20 @@ mod tests {
             assert!(shown.len() > lines.len(), "wrapped: {shown:?}");
             assert!(shown.iter().all(|l| !l.contains("[Esc") || l.contains("[Esc]")), "a key never splits: {shown:?}");
         }
-        // A roomy picture keeps the lines as they are, inside its top.
+        // A picture pushed against the top (no headroom) falls back inside its top.
         let (shown, r) = place_notice(&confirm, Some((14, 14, 900, 600)), None, (0, 0, 1300, 700), (1300, 700)).unwrap();
         assert_eq!(shown, confirm.map(str::to_owned));
         assert_eq!(r.1, 14 + 12);
+        // A normal editor window (with NOTICE_ROOM headroom above the picture)
+        // floats Select mode and confirm notices cleanly above the screenshot.
+        let placed = super::super::geometry::editor_placement((400, 200, 800, 500), m, 1.0).unwrap();
+        let pf = (placed.size.0 as i32, placed.size.1 as i32);
+        let ppic = (placed.picture_at.0, placed.picture_at.1, 800, 500);
+        for lines in [&confirm[..], &select[..]] {
+            let (shown, r) = place_notice(lines, Some(ppic), None, (0, 0, pf.0, pf.1), pf).expect("fits above");
+            assert_eq!(shown, lines.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>());
+            assert!(r.1 + r.3 <= ppic.1, "notice {r:?} must sit above screenshot {ppic:?}");
+        }
     }
 
     /// Rounded corners against the cut-away canvas are binary: a pixel is

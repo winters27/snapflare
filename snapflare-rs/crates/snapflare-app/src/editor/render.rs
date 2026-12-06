@@ -184,9 +184,9 @@ impl Overlay {
             shadow: !editor,
         };
         self.timed_drawn = self.timed_look(Instant::now());
-        // Notices are placed by the picture (the editor window) or the
-        // selection's monitor, never the pointer, so they hold still.
-        let notice_picture = (editor && self.page.is_none()).then_some(self.picture).flatten().map(to_c);
+        // Notices sit above the picture/selection (off the screenshot) whenever
+        // there is headroom, never following the pointer so they hold still.
+        let notice_picture = (self.page.is_none()).then(|| if editor { self.picture } else { self.selection }).flatten().map(to_c);
         let notice_space = to_c(around_selection.unwrap_or(near_pointer));
         // What follows the pointer (the Highlight note, the loupe, the
         // magnifier, the crop's size chip) stays inside the picture in the
@@ -194,24 +194,23 @@ impl Overlay {
         // across the picture never changes the window's cut.
         let pointer_space = super::geometry::pointer_space(editor, self.picture, self.page.as_ref().map(|p| (p.view.y, p.view.view_h)), near_pointer);
         let pointer_space_c = to_c(pointer_space);
-        // The column, which a notice in a small editor window must not cover.
-        let notice_column = panel_space.filter(|_| editor && self.mode != Mode::Record).map(|(sel, bounds)| {
+        // The column, which a notice must not cover.
+        let notice_column = panel_space.filter(|_| self.mode != Mode::Record).map(|(sel, bounds)| {
             let o = super::panels::tool_panel_origin(slots, bounds, sel);
             let (cw, ch) = super::panels::tool_panel_dims(slots);
             (o.0, o.1, cw, ch)
         });
 
         // The panels, from the moment a region is picked. TEXT and QR read
-        // and close, so they show none. A flash runs through them once as
-        // they come up.
+        // and close, so they show none. Only the bottom capture-mode dock runs
+        // the entrance flash (Brandon 2026-12-05: the tool containers stay calm).
         let ready = self.state == State::Ready;
         let editing = matches!(self.state, State::Ready | State::Inking | State::Resizing | State::Typing | State::Moving);
         let panels = panel_space.filter(|_| editing && read_look.is_none() && !self.plain);
-        self.panels_since = panels.and(self.panels_since.or_else(|| Some(Instant::now())));
         // And through the capture type bar, once it is on screen (before its
         // first frame is, nobody sees it).
         self.bar_since = dock.as_ref().filter(|_| self.shown).and(self.bar_since.or_else(|| Some(Instant::now())));
-        let (flash, bar_flash) = (super::flash::running(self.panels_since), super::flash::running(self.bar_since));
+        let bar_flash = super::flash::running(self.bar_since);
 
         if let Err(e) = self.surface.resize(w, h) {
             snapflare_core::log!("snapflare: the overlay's framebuffer could not be resized: {e}");
@@ -357,14 +356,6 @@ impl Overlay {
                 draw_tool_panel(&mut *ch, slots, bounds, sel, column_look, |i| lit(PanelHot::Slot(i)));
             }
             draw_action_panel(&mut *ch, bounds, sel, actions, !editor, |i| lit(PanelHot::Action(i)));
-            if let Some(t) = flash {
-                use super::panels::{action_panel_dims, action_panel_origin, tool_panel_dims, tool_panel_origin};
-                let of = |(x, y): (i32, i32), (w, h): (i32, i32)| (x, y, w, h);
-                let column = (self.mode != Mode::Record).then(|| of(tool_panel_origin(slots, bounds, sel), tool_panel_dims(slots)));
-                let row = of(action_panel_origin(bounds, sel, actions), action_panel_dims(actions));
-                if let Some(r) = column { super::flash::draw(&mut *ch, r, super::flash::Way::Down, t); }
-                super::flash::draw(&mut *ch, row, super::flash::row_way(row, column), t);
-            }
             if let Some(f) = &flyout { draw_flyout(&mut *ch, f); }
         }
 
@@ -488,9 +479,9 @@ impl Overlay {
         // Nothing else arms one: a tip coming up or a notice going are
         // `next_frame_change`'s (`timed_look`).
         let sliding = (self.flyout.is_some() && self.flyout_since.elapsed() < FLYOUT_OPEN) || self.hover_easing();
-        // The flash too, at rest; drawing over it lets it run on.
+        // The flash on the capture mode dock, at rest.
         let bar_running = super::flash::running(self.bar_since).is_some();
-        let animating = gliding || bar_running || (ready && self.selection.is_some() && (sliding || flash.is_some()));
+        let animating = gliding || bar_running || (ready && self.selection.is_some() && sliding);
         self.anim_due = self.frame_at.filter(|_| animating).map(|t| t + ANIM_FRAME / 2);
     }
 }

@@ -16,6 +16,11 @@ pub(super) type Rect4 = (i32, i32, i32, i32);
 /// The picture's margin in the editor window on the sides without panels.
 pub(super) const EDITOR_EDGE: i32 = 14;
 
+/// Headroom kept above the picture in the editor window when the monitor has
+/// spare height, so notices (Select mode, Esc confirm) float above the
+/// screenshot instead of covering it. Cut away by `window_shape` when idle.
+pub(super) const NOTICE_ROOM: i32 = 76;
+
 pub(super) fn rect_contains((x, y, w, h): Rect4, (px, py): (i32, i32)) -> bool {
     (x..x + w).contains(&px) && (y..y + h).contains(&py)
 }
@@ -132,8 +137,12 @@ pub fn editor_placement(pic: Rect4, monitor: vdesk::MonitorRect, s: f32) -> Opti
     let (mw, mh) = (monitor.width as i32, monitor.height as i32);
     let (edge, room) = (dev(EDITOR_EDGE, s), dev(tool_room(), s));
     // The column stands on the picture's bottom edge, so a picture shorter
-    // than the column needs headroom for the rest of it.
-    let above = edge + (dev(column_h, s) - pic.3).max(0);
+    // than the column needs headroom for the rest of it. When the monitor also
+    // has spare vertical room, keep `NOTICE_ROOM` above the picture so notices
+    // (Select mode, Esc confirm) sit above the screenshot instead of on it.
+    let base_above = edge + (dev(column_h, s) - pic.3).max(0);
+    let want_above = base_above.max(dev(NOTICE_ROOM, s));
+    let above = if want_above + pic.3 + action_room_at(s) <= mh { want_above } else { base_above };
     let height = above + pic.3 + action_room_at(s);
     if pic.2 <= 0 || pic.3 <= 0 || height > mh { return None; }
     let top = (pic.1 - above).clamp(monitor.y, monitor.y + mh - height);
@@ -318,10 +327,11 @@ mod tests {
     fn the_picture_opens_exactly_where_it_was_cut() {
         let screen = monitor(0, 0, 2560, 1440);
         let (column_w, column_h) = tool_panel_dims(&EDITOR_SLOTS);
-        // Taller than the tool column: an even margin above and left.
+        // Taller than the tool column: `EDITOR_EDGE` left and `NOTICE_ROOM`
+        // above so notices float above the screenshot instead of on it.
         let p = editor_placement((600, 350, 900, column_h + 80), screen, 1.0).unwrap();
         assert_eq!(on_screen(&p), (600, 350));
-        assert_eq!(p.picture_at, (EDITOR_EDGE, EDITOR_EDGE));
+        assert_eq!(p.picture_at, (EDITOR_EDGE, NOTICE_ROOM));
         assert!(p.size.0 as i32 >= EDITOR_EDGE + 900 + PANEL_OFFSET + column_w, "room for the column");
         // Shorter: the window grows upward for the column, the picture stays.
         let p = editor_placement((600, 800, 900, 200), screen, 1.0).unwrap();

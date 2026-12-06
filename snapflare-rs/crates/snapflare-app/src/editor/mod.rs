@@ -123,7 +123,7 @@ pub enum OverlayOutcome {
     CopiedOpen(ImageBuffer<Rgba<u8>, Vec<u8>>),
     /// Pin (Ctrl+P, Pin): float the picture in an always-on-top window,
     /// its top left at this virtual-screen point, where it was cut from.
-    Pinned(ImageBuffer<Rgba<u8>, Vec<u8>>, (i32, i32)),
+    Pinned(crate::pin::PinPayload, (i32, i32)),
     /// A video session's finish: the ink and the frame it was drawn on.
     /// The overlays are composed on the `Burn` job
     /// (`compose_overlay_groups`), since each timed run may need its own
@@ -547,10 +547,8 @@ pub struct Overlay {
     /// An Esc confirmation on screen: the next Esc goes through with it.
     confirm: Option<Discard>,
     opened_at: Instant,
-    /// Since when the panels have shown (the flash runs once as they come
-    /// up); `None` while they don't.
-    panels_since: Option<Instant>,
-    /// The same for the capture type bar, from its first frame on screen.
+    /// Since when the capture type bar has shown (the flash runs once from its
+    /// first frame on screen).
     bar_since: Option<Instant>,
     /// What the timed parts of the chrome showed in the last frame; the
     /// tray's tick redraws when `timed_look` says otherwise.

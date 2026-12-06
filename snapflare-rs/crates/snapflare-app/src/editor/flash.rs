@@ -36,6 +36,7 @@ pub(super) fn running(since: Option<std::time::Instant>) -> Option<f32> {
 
 /// Which way the band runs through a panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) enum Way { Down, Right, Left }
 
 /// How bright the band is `along` a panel (0 at its start, 1 at its end) at
@@ -50,6 +51,7 @@ pub(super) fn band(along: f32, t: f32) -> f32 {
 }
 
 /// Which way the band runs through the row: toward the column.
+#[cfg(test)]
 pub(super) fn row_way(row: Rect4, column: Option<Rect4>) -> Way {
     match column {
         Some(c) if c.0 + c.2 / 2 < row.0 + row.2 / 2 => Way::Left,

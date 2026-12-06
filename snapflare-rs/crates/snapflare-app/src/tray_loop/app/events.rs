@@ -258,7 +258,7 @@ impl TrayApp {
                 self.copy_final_then(img, super::capture::CopyThen::CloseEditor { spot: toast_at, notice });
             }
             OverlayOutcome::CopiedOpen(img) => self.copy_with_toast(img, |_, _| toast_at),
-            OverlayOutcome::Pinned(img, at) => self.pin(loop_target, img, at),
+            OverlayOutcome::Pinned(payload, at) => self.pin(loop_target, payload, at),
             OverlayOutcome::Record(pick) => self.start_from_pick(pick, loop_target),
             // Continue, Cancelled and SaveAs need nothing more; PickScreenColor
             // was handled above, and only an eyedropper session answers
@@ -348,16 +348,85 @@ impl TrayApp {
     }
 
     /// Pins a picture on top of everything at `at`.
-    fn pin(&mut self, loop_target: &ActiveEventLoop, img: image::RgbaImage, at: (i32, i32)) {
-        self.keep_recent(&img);
-        if self.settings.auto_copy { self.copy_final(img.clone()); }
-        match PinView::new(loop_target, img, at) {
+    fn pin(&mut self, loop_target: &ActiveEventLoop, payload: crate::pin::PinPayload, at: (i32, i32)) {
+        self.keep_recent(&payload.rendered);
+        if self.settings.auto_copy { self.copy_final(payload.rendered.clone()); }
+        match PinView::new(loop_target, payload, at) {
             Ok(pv) => self.pinned.push(pv),
             Err(e) => {
                 log!("pin window: {e}");
                 notify("Snapflare: pin failed", &snapflare_core::failure::pin_failure(&e.to_string()), true);
             }
         }
+    }
+
+    /// Unpin a floating screenshot back into the editor right where it sits on
+    /// screen, restoring any live annotations it carried.
+    fn unpin_to_editor(&mut self, loop_target: &ActiveEventLoop, index: usize) {
+        if self.overlay.is_some() {
+            if let Some(ov) = self.overlay.as_mut() { ov.ask_to_close(); }
+            return;
+        }
+        let pin = self.pinned.swap_remove(index);
+        let pos = pin.screen_pos();
+        let rendered = pin.bitmap().clone();
+        let (base, ink) = pin.into_editable();
+        let monitors: Vec<MonitorRect> = loop_target.available_monitors().map(|m| MonitorRect {
+            x: m.position().x,
+            y: m.position().y,
+            width: m.size().width,
+            height: m.size().height,
+        }).collect();
+        let (w, h) = (base.width() as i32, base.height() as i32);
+        let pic = (pos.0, pos.1, w, h);
+        let center = (pos.0 + w / 2, pos.1 + h / 2);
+        let s = crate::toast::scale_for(center);
+        let opened = crate::editor::chosen_for(base.clone(), pic, &monitors, s)
+            .or_else(|| {
+                let m = monitors.iter().copied()
+                    .find(|m| (m.x..m.x + m.width as i32).contains(&center.0) && (m.y..m.y + m.height as i32).contains(&center.1))
+                    .or_else(|| monitors.first().copied())?;
+                let centered = (m.x + (m.width as i32 - w) / 2, m.y + (m.height as i32 - h) / 2, w, h);
+                crate::editor::chosen_for(base.clone(), centered, &monitors, s)
+            });
+        if let Some(c) = opened {
+            self.new_session();
+            self.session_facts = None;
+            match Overlay::new_for_editor(loop_target, c, self.settings.clone()) {
+                Ok(mut ov) => {
+                    ov.restore_ink(ink);
+                    self.overlay = Some(ov);
+                }
+                Err(e) => {
+                    log!("unpin editor: {e}");
+                    notify("Snapflare: couldn't reopen pinned capture", &e.to_string(), true);
+                }
+            }
+            return;
+        }
+        // Taller than the monitor: reopen in the scrolling editor.
+        let work = crate::tray_menu::work_area(loop_target, center);
+        if let Some(t) = crate::editor::tall_for(base.clone(), pos.0, work, s) {
+            self.new_session();
+            self.session_facts = None;
+            match Overlay::new_for_tall_editor(loop_target, t, self.settings.clone()) {
+                Ok(mut ov) => {
+                    ov.restore_ink(ink);
+                    self.overlay = Some(ov);
+                }
+                Err(e) => {
+                    log!("unpin tall editor: {e}");
+                    notify("Snapflare: couldn't reopen pinned capture", &e.to_string(), true);
+                }
+            }
+            return;
+        }
+        // Couldn't fit an editor window: put the pin back rather than losing it.
+        let payload = crate::pin::PinPayload {
+            rendered,
+            source: (!ink.is_empty()).then(|| Box::new(crate::pin::PinEditable { base, ink })),
+        };
+        self.pin(loop_target, payload, pos);
     }
 
     /// An event for Settings: a listening session hears its keys and focus
@@ -423,8 +492,27 @@ impl ApplicationHandler for TrayApp {
                 if matches!(answer, Some(ConvertVideoOutcome::Closed)) { self.convert_video_view = None; }
             }
             Some(Owner::Pin(i)) => {
-                let closed = self.pinned.get_mut(i).is_some_and(|p| p.handle_event(ev));
-                if closed { self.pinned.swap_remove(i); }
+                use crate::pin::PinAction;
+                let action = self.pinned.get_mut(i).map_or(PinAction::Stay, |p| p.handle_event(ev));
+                match action {
+                    PinAction::Stay => {}
+                    PinAction::Close => { self.pinned.swap_remove(i); }
+                    PinAction::Edit => self.unpin_to_editor(loop_target, i),
+                    PinAction::Copy => {
+                        if let Some(p) = self.pinned.get(i) {
+                            let img = p.bitmap().clone();
+                            let pos = p.screen_pos();
+                            let (w, h) = (img.width() as i32, img.height() as i32);
+                            let mid = (pos.0 + w / 2, pos.1 + h / 2);
+                            let s = crate::toast::scale_for(mid);
+                            let mon = loop_target.available_monitors()
+                                .map(|m| MonitorRect { x: m.position().x, y: m.position().y, width: m.size().width, height: m.size().height })
+                                .find(|m| (m.x..m.x + m.width as i32).contains(&mid.0) && (m.y..m.y + m.height as i32).contains(&mid.1))
+                                .unwrap_or(MonitorRect { x: 0, y: 0, width: 1920, height: 1080 });
+                            self.copy_with_toast(img, |_, size| Some(crate::editor::toast_spot((pos.0, pos.1, w, h), mon, size, s)));
+                        }
+                    }
+                }
             }
             Some(Owner::Toast) => {
                 if matches!(ev, WindowEvent::RedrawRequested) {
