@@ -266,15 +266,6 @@ enum State {
     Moving,
 }
 
-/// What an armed Esc confirmation would throw away.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Discard {
-    /// The region and its ink (on the undo log, so still recoverable).
-    Region,
-    /// The whole session. Nothing survives this one.
-    Session,
-}
-
 /// What the held left button is dragging, besides the selection's states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Held {
@@ -545,7 +536,7 @@ pub struct Overlay {
     /// (it eases back to rest).
     cooling: Option<(panels::PanelHot, Instant, f32)>,
     /// An Esc confirmation on screen: the next Esc goes through with it.
-    confirm: Option<Discard>,
+    confirm: bool,
     opened_at: Instant,
     /// Since when the capture type bar has shown (the flash runs once from its
     /// first frame on screen).

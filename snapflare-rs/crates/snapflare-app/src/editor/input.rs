@@ -1,12 +1,10 @@
 //! Input: the event router, the pointer, the keyboard and typing, Esc and
 //! the confirmations it arms, and undo.
 //!
-//! Esc never costs work on its first press. It cancels the cheapest thing
-//! first (the eyedropper, a crop being dragged, ink being drawn, a held
-//! annotation, the select-mode pick, select mode itself, the tool in the
-//! editor window's hand) and only then, with ink on the picture, arms a
-//! confirmation; a second Esc goes through with it, and even that clear is
-//! one undo step.
+//! Esc cancels an active interaction first (the eyedropper, a crop being
+//! dragged, ink being drawn, a held annotation, select mode) and otherwise
+//! closes the overlay in one press. When `ConfirmOnClose` is on and there is
+//! unsaved ink, Esc arms a confirmation first and a second Esc closes.
 
 use snapflare_core::annotation::{Annotation, AnnotationKind, Point2};
 use snapflare_core::edit;
@@ -210,14 +208,14 @@ impl Overlay {
         // An armed confirmation owns the click as it owns the keys: Close
         // again goes through with it; anywhere else calls it off, and the
         // click is swallowed so an answer never doubles as a stroke.
-        if self.confirm.is_some() {
+        if self.confirm {
             let on_close = self.panel_space().is_some_and(|(sel, bounds)| {
                 let actions = self.actions();
                 let origin = action_panel_origin(bounds, sel, actions);
                 matches!(action_at(origin, self.cp(), actions), Some((_, Action::Close)))
             });
-            if on_close { return self.confirm_discard(); }
-            self.confirm = None;
+            if on_close { return self.discard_session(); }
+            self.confirm = false;
             self.repaint();
             return Out::Continue;
         }
@@ -653,9 +651,9 @@ impl Overlay {
         // confirm: everywhere else Enter saves, and a stray Esc followed by
         // the Enter meant all along must never lose work. A bare modifier
         // isn't an answer, so reaching for Ctrl+Z doesn't count.
-        if self.confirm.is_some() && !is_modifier_key(&key) {
-            if key == Key::Named(NamedKey::Escape) { return self.confirm_discard(); }
-            self.confirm = None;
+        if self.confirm && !is_modifier_key(&key) {
+            if key == Key::Named(NamedKey::Escape) { return self.discard_session(); }
+            self.confirm = false;
             self.repaint();
             return Out::Continue;
         }
@@ -747,24 +745,11 @@ impl Overlay {
             self.select.moved = (0.0, 0.0);
             self.state = State::Ready;
             if !self.select.on { self.select.picked = None; }
-        } else if self.select.picked.is_some() {
-            self.select.picked = None;
-        } else if self.select.on {
-            self.select.on = false;
-        } else if self.is_editor() && self.armed && self.state == State::Ready {
-            // The editor window with a tool in hand puts it down first.
-            self.put_tool_down();
-            return Out::Continue;
-        } else if self.state == State::Ready && !self.mode.locked() {
-            // A live region on the frozen desktop: clear it and its ink.
-            // (A locked selection has no "no region" to fall back to, so
-            // there Esc closes instead.) With nothing to lose (or when Esc
-            // confirmation is turned off) it clears at once.
-            if self.ink.is_empty() || !self.settings.confirm_on_close { return self.discard(Discard::Region); }
-            self.confirm = Some(Discard::Region);
+        } else if self.select.on || self.select.picked.is_some() {
+            self.leave_select_mode();
         } else if self.has_unsaved_work() {
-            if !self.settings.confirm_on_close { return self.discard(Discard::Session); }
-            self.confirm = Some(Discard::Session);
+            if !self.settings.confirm_on_close { return self.discard_session(); }
+            self.confirm = true;
         } else {
             return Out::Cancelled;
         }
@@ -777,35 +762,18 @@ impl Overlay {
     /// nothing to lose it can close now (`true`).
     pub fn ask_to_close(&mut self) -> bool {
         if !self.has_unsaved_work() { return true; }
-        self.confirm = Some(Discard::Session);
+        self.confirm = true;
         self.window.focus_window();
         self.repaint();
         false
     }
 
-    /// Go through with what the confirmation asks about.
-    fn confirm_discard(&mut self) -> OverlayOutcome {
-        match self.confirm.take() {
-            Some(what) => self.discard(what),
-            None => Out::Continue,
-        }
-    }
-
-    fn discard(&mut self, what: Discard) -> OverlayOutcome {
-        self.confirm = None;
-        if what == Discard::Session {
-            // Noted, so a Restart now waiting on this question goes ahead
-            // only when the editor closed through its answer.
-            self.closed_by_discard = true;
-            return Out::Cancelled;
-        }
-        self.clear_ink_recoverably();
-        self.state = State::Waiting;
-        self.selection = None;
-        self.next_step = 1;
-        self.select.picked = None;
-        self.repaint();
-        Out::Continue
+    fn discard_session(&mut self) -> OverlayOutcome {
+        self.confirm = false;
+        // Noted, so a Restart now waiting on this question goes ahead
+        // only when the editor closed through its answer.
+        self.closed_by_discard = true;
+        Out::Cancelled
     }
 
     /// Whether closing would lose work: ink on the picture, ink being drawn,
@@ -820,8 +788,8 @@ impl Overlay {
     /// the overlay closes directly.
     fn request_close(&mut self) -> OverlayOutcome {
         if !self.has_unsaved_work() { return Out::Cancelled; }
-        if !self.settings.confirm_on_close { return self.discard(Discard::Session); }
-        self.confirm = Some(Discard::Session);
+        if !self.settings.confirm_on_close { return self.discard_session(); }
+        self.confirm = true;
         self.repaint();
         Out::Continue
     }

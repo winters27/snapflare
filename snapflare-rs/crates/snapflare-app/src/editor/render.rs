@@ -397,15 +397,8 @@ impl Overlay {
 
         // The notice bar: the Esc confirmation, else select mode's cue, else
         // the word that a copy worked.
-        if let Some(what) = self.confirm {
-            let headline = match what {
-                Discard::Region => {
-                    let n = self.ink.len();
-                    format!("Throw away {n} annotation{}?", if n == 1 { "" } else { "s" })
-                }
-                Discard::Session => "Close without saving your marks?".to_owned(),
-            };
-            let lines = [headline.as_str(), "[Esc] again to discard  //  any other key keeps editing"];
+        if self.confirm {
+            let lines = ["Close without saving your marks?", "[Esc] again to discard  //  any other key keeps editing"];
             draw_notice_bar(&mut *ch, &lines, notice_picture, notice_column, notice_space, ASK_WARN, !editor);
         } else if self.select.on {
             // With something picked the cue shrinks: the recipe is known by

@@ -311,7 +311,7 @@ impl Overlay {
             tip_warm: None,
             hot: None,
             cooling: None,
-            confirm: None,
+            confirm: false,
             opened_at: Instant::now(),
             bar_since: None,
             timed_drawn: super::hover::TimedLook::default(),
