@@ -64,6 +64,54 @@ pub fn capture_area(x: i32, y: i32, w: u32, h: u32) -> Result<image::RgbaImage> 
     screen.capture_region(dx, dy, cut_w, cut_h).map_err(failed)
 }
 
+/// A reusable grabber for one fixed desktop rectangle, used by scrolling
+/// capture. On Windows it keeps a direct GDI DC + DIB section open instead of
+/// going through `xcap` on every poll, cutting 4K area grabs from ~60 ms to a
+/// few milliseconds.
+pub struct AreaGrabber {
+    #[cfg(windows)]
+    gdi: Option<crate::screen_gdi::AreaReader>,
+    area: (i32, i32, u32, u32),
+}
+
+impl AreaGrabber {
+    pub fn new(x: i32, y: i32, w: u32, h: u32) -> AreaGrabber {
+        #[cfg(windows)]
+        let gdi = {
+            let clipped = xcap::Monitor::from_point(x + w as i32 / 2, y + h as i32 / 2).ok().and_then(|s| {
+                let left = s.x().ok()?;
+                let top = s.y().ok()?;
+                let sw = s.width().ok()?;
+                let sh = s.height().ok()?;
+                let dx = (x - left).max(0) as u32;
+                let dy = (y - top).max(0) as u32;
+                let cw = w.min(sw.saturating_sub(dx));
+                let ch = h.min(sh.saturating_sub(dy));
+                (cw > 0 && ch > 0).then_some((left + dx as i32, top + dy as i32, cw, ch))
+            });
+            clipped.and_then(|r| crate::screen_gdi::AreaReader::open(r).ok())
+        };
+        AreaGrabber {
+            #[cfg(windows)]
+            gdi,
+            area: (x, y, w, h),
+        }
+    }
+
+    pub fn grab(&self) -> Result<RgbaImage> {
+        #[cfg(windows)]
+        if let Some(ref gdi) = self.gdi {
+            let (w, h) = gdi.dimensions();
+            let mut raw = Vec::new();
+            if gdi.grab_into(&mut raw).is_ok() {
+                if let Some(img) = RgbaImage::from_raw(w, h, raw) { return Ok(img); }
+            }
+        }
+        let (x, y, w, h) = self.area;
+        capture_area(x, y, w, h)
+    }
+}
+
 /// The screen under the middle of `area` (desktop pixels) as a trail
 /// names it: its place and size, or why it couldn't be found.
 pub fn monitor_named_at((x, y, w, h): (i32, i32, i32, i32)) -> String {

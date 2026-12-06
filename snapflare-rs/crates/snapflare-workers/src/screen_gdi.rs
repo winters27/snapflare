@@ -85,6 +85,48 @@ impl Drop for Memory {
     }
 }
 
+/// A reusable reader for one fixed screen rectangle `(x, y, w, h)` in
+/// virtual-screen pixels: keeps the screen DC and DIB section open across
+/// repeated grabs so scrolling capture doesn't allocate and tear them down on
+/// every frame.
+pub struct AreaReader {
+    memory: Memory,
+    screen: Screen,
+    rect: (i32, i32, u32, u32),
+}
+
+impl AreaReader {
+    pub fn open(rect: (i32, i32, u32, u32)) -> Result<AreaReader> {
+        let (_, _, w, h) = rect;
+        if w == 0 || h == 0 { return Err(Error::from_hresult(E_FAIL)); }
+        let screen = Screen::open()?;
+        // SAFETY: `screen.0` is valid for `Memory::new` and stays alive while
+        // `AreaReader` exists; `memory` drops before `screen`.
+        let memory = unsafe { Memory::new(screen.0, w as i32, h as i32)? };
+        Ok(AreaReader { memory, screen, rect })
+    }
+
+    pub fn dimensions(&self) -> (u32, u32) { (self.rect.2, self.rect.3) }
+
+    /// Blit the fixed rectangle and convert its pixels into opaque RGBA8 in `out`.
+    pub fn grab_into(&self, out: &mut Vec<u8>) -> Result<()> {
+        let (x, y, w, h) = self.rect;
+        let len = w as usize * h as usize;
+        out.resize(len * 4, 0);
+        // SAFETY: `self.screen.0` and `self.memory` stay valid for the call,
+        // and `self.memory.bits` points to `w * h` `u32` pixels.
+        unsafe {
+            BitBlt(self.memory.dc, 0, 0, w as i32, h as i32, Some(self.screen.0), x, y, SRCCOPY)?;
+            let _ = GdiFlush();
+            let pixels = std::slice::from_raw_parts(self.memory.bits, len);
+            for (o, &c) in out.as_chunks_mut::<4>().0.iter_mut().zip(pixels) {
+                *o = (c >> 16 & 0xFF | c & 0xFF00 | (c & 0xFF) << 16 | 0xFF00_0000).to_le_bytes();
+            }
+        }
+        Ok(())
+    }
+}
+
 /// [`Screen::read`] from any device context.
 ///
 /// # Safety

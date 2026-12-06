@@ -45,7 +45,8 @@ pub fn run(t: &WorkerToken, job: ScrollJob) {
 /// Follow the page until it is finished; the picture and why it ended.
 fn follow(t: &WorkerToken, area: (i32, i32, i32, i32), stop: &CancelFlag, say: &dyn Fn(Event)) -> (RgbaImage, End) {
     let (x, y, w, h) = area;
-    let grab = || crate::capture::capture_area(x, y, w as u32, h as u32);
+    let grabber = crate::capture::AreaGrabber::new(x, y, w as u32, h as u32);
+    let grab = || grabber.grab();
     let mut trail = Trail::start(area);
     let keys = input::watch(t);
     // The capture screen has just closed: let the page repaint.
@@ -61,6 +62,11 @@ fn follow(t: &WorkerToken, area: (i32, i32, i32, i32), stop: &CancelFlag, say: &
     let mut prev = first.clone();
     let mut s = Stitcher::new(first);
     let mut follow = Follow::default();
+    // Consecutive changed grabs where two back-to-back grabs differed: after a
+    // short streak, a page whose pixels are almost all still (only an animated
+    // username, emoji or cursor changing) is accepted as settled instead of
+    // stalling in "still painting".
+    let mut painting_streak = 0u32;
     // Once finishing: until when it waits for a last whole picture (a page
     // that never stops moving keeps what it has).
     let mut finishing: Option<Instant> = None;
@@ -77,21 +83,45 @@ fn follow(t: &WorkerToken, area: (i32, i32, i32, i32), stop: &CancelFlag, say: &
             Err(e) => break End::Failed(e.to_string()),
         };
         if next == prev {
+            painting_streak = 0;
             if finish { break End::Done; }
             continue;
         }
         // Only a whole picture: a window can be grabbed halfway through
         // painting what it scrolled into view (Notepad stitched a ghosted
-        // line that way, 2026-11-20). Two grabs in a row the same are done.
+        // line that way, 2026-11-20). Two grabs in a row the same are done;
+        // if an in-place animation (e.g. a Discord animated username or emoji)
+        // prevents bit-exact equality across 3+ grabs while >= 95% of pixels
+        // are stationary, take the newer grab as settled.
         trail.changed += 1;
-        match grab() {
-            Ok(again) if again == next => {}
-            Ok(_) => { trail.painting += 1; continue; }
+        let settled = match grab() {
+            Ok(again) if again == next => { painting_streak = 0; next }
+            Ok(again) => {
+                painting_streak += 1;
+                if (painting_streak >= 3 || finish) && mostly_still(&next, &again) {
+                    painting_streak = 0;
+                    again
+                } else {
+                    trail.painting += 1;
+                    continue;
+                }
+            }
             Err(e) => break End::Failed(e.to_string()),
+        };
+        prev = settled.clone();
+        let step = s.push(settled);
+        let info = s.last_info();
+        match step {
+            Step::Same => { trail.same += 1; }
+            Step::Moved(_) => trail.line(format_args!(
+                "{step:?}, {} rows (band {}..{}, score {:.2})",
+                s.height(), info.top, info.bottom, info.score
+            )),
+            Step::NoMatch => trail.line(format_args!(
+                "NoMatch, {} rows (band {}..{}, best {:.2})",
+                s.height(), info.top, info.bottom, info.score
+            )),
         }
-        prev = next.clone();
-        let step = s.push(next);
-        trail.line(format_args!("{step:?}, {} rows", s.height()));
         // Finishing: the page has stopped; this last whole picture is in.
         if finish { break End::Done; }
         if let Some(lost) = follow.after(step) {
@@ -103,12 +133,42 @@ fn follow(t: &WorkerToken, area: (i32, i32, i32, i32), stop: &CancelFlag, say: &
             if s.height() as u64 * w as u64 >= CAP_PIXELS { break End::Cap; }
         }
     };
-    let (changed, painting) = (trail.changed, trail.painting);
-    trail.last(format_args!("end: {end:?}, {} rows; {changed} changed grabs, {painting} still painting", s.height()));
+    let (changed, painting, same) = (trail.changed, trail.painting, trail.same);
+    trail.last(format_args!(
+        "end: {end:?}, {} rows; {changed} changed grabs, {painting} still painting, {same} in-place",
+        s.height()
+    ));
     // A click that finished it: its release is caught too before the
     // watcher stops.
     keys.let_go();
     (s.finish(), end)
+}
+
+/// True when two consecutive grabs are stationary except for a small animated
+/// patch (under 5 % of sampled pixels changed by more than 8 RGB). During a
+/// smooth scroll far more than 5 % of pixels move; during an idle Discord chat
+/// with animated usernames/emojis, well under 2 % do.
+fn mostly_still(a: &RgbaImage, b: &RgbaImage) -> bool {
+    if a.dimensions() != b.dimensions() { return false; }
+    let (w, h) = (a.width() as usize, a.height() as usize);
+    if w == 0 || h == 0 { return true; }
+    let (ar, br) = (a.as_raw(), b.as_raw());
+    let (sy, sx) = ((h / 180).max(1), (w / 180).max(1));
+    let (mut total, mut diff) = (0usize, 0usize);
+    let mut y = 0;
+    while y < h {
+        let row = y * w * 4;
+        let mut x = 0;
+        while x < w {
+            let i = row + x * 4;
+            let d = ar[i].abs_diff(br[i]).max(ar[i + 1].abs_diff(br[i + 1])).max(ar[i + 2].abs_diff(br[i + 2]));
+            if d > 8 { diff += 1; }
+            total += 1;
+            x += sx;
+        }
+        y += sy;
+    }
+    total == 0 || diff * 20 < total
 }
 
 /// The capture's trail in `snapflare-scroll.log` in the temp folder, the
@@ -121,9 +181,10 @@ struct Trail {
     out: Option<std::io::BufWriter<std::fs::File>>,
     started: Instant,
     lines: u32,
-    /// Grabs that changed, and of those, grabs caught mid-paint.
+    /// Grabs that changed, of those caught mid-paint, and in-place changes.
     changed: u32,
     painting: u32,
+    same: u32,
 }
 
 impl Trail {
@@ -136,7 +197,7 @@ impl Trail {
 
     fn start_at(path: &std::path::Path, area: (i32, i32, i32, i32), screen: &str) -> Trail {
         let out = std::fs::File::create(path).ok().map(std::io::BufWriter::new);
-        let mut trail = Trail { out, started: Instant::now(), lines: 0, changed: 0, painting: 0 };
+        let mut trail = Trail { out, started: Instant::now(), lines: 0, changed: 0, painting: 0, same: 0 };
         trail.line(format_args!("scrolling capture of {area:?} (x, y, w, h in desktop pixels), on {screen}"));
         trail
     }
@@ -361,5 +422,24 @@ mod tests {
         assert_eq!(End::Cancelled.notice(900), None);
         assert!(End::Cap.notice(31_000).unwrap().contains("31000 px"));
         assert!(End::Failed("x".into()).notice(0).unwrap().contains("x"));
+    }
+
+    #[test]
+    fn mostly_still_accepts_localized_animation_and_rejects_scrolling() {
+        let base = RgbaImage::from_fn(400, 400, |x, y| {
+            let v = ((x * 7 + y * 13) % 256) as u8;
+            image::Rgba([v, v.wrapping_mul(3), 255 - v, 255])
+        });
+        // Small animated patch (e.g. shimmering username / emoji: ~1.5% of pixels).
+        let mut animated = base.clone();
+        for y in 40..64 {
+            for x in 40..140 {
+                animated.put_pixel(x, y, image::Rgba([255, 255, 255, 255]));
+            }
+        }
+        assert!(mostly_still(&base, &animated), "small animated patch counts as settled");
+        // Whole viewport scrolled by 20 px: almost every pixel differs.
+        let scrolled = RgbaImage::from_fn(400, 400, |x, y| *base.get_pixel(x, (y + 20) % 400));
+        assert!(!mostly_still(&base, &scrolled), "active scroll is not settled");
     }
 }
