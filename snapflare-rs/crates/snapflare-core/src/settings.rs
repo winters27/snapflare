@@ -263,8 +263,8 @@ pub struct AppSettings {
     /// annotating. Off: hand off immediately to a detached editor window.
     pub resizable_selection: bool,
 
-    /// Ask before Esc or Close discards unsaved annotations. Off: Esc and
-    /// Close discard immediately without a confirmation bar.
+    /// Ask before Esc or Close discards unsaved annotations. Off by default:
+    /// Esc and Close discard immediately unless turned on.
     pub confirm_on_close: bool,
 
     /// What a region capture does when the drag is let go: open the editor
@@ -662,7 +662,7 @@ impl Default for AppSettings {
             auto_copy: false,
             close_after_copy: true,
             resizable_selection: true,
-            confirm_on_close: true,
+            confirm_on_close: false,
             scroll_after_capture: AfterCapture::CopyAndEdit.name().to_owned(),
             switch_key: SwitchKey::Shift.name(),
             qr_switch_key: SwitchKey::Ctrl.name(),
