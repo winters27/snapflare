@@ -3478,7 +3478,7 @@ dependencies = [
 
 [[package]]
 name = "snapflare"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -3495,7 +3495,7 @@ dependencies = [
 
 [[package]]
 name = "snapflare-app"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3519,7 +3519,7 @@ dependencies = [
 
 [[package]]
 name = "snapflare-core"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "ab_glyph",
  "ab_glyph_rasterizer",
@@ -3536,7 +3536,7 @@ dependencies = [
 
 [[package]]
 name = "snapflare-platform"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "anyhow",
  "ashpd",
@@ -3561,7 +3561,7 @@ dependencies = [
 
 [[package]]
 name = "snapflare-workers"
-version = "2.2.1"
+version = "2.2.2"
 dependencies = [
  "arboard",
  "ashpd",
