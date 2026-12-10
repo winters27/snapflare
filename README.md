@@ -43,6 +43,12 @@ takes about as long as dragging a box.
   sound, and a recording survives a crash.
 - **Private.** Nothing is uploaded. It only goes online to check for updates.
 
+<p align="center">
+  <img src=".github/assets/editor-showcase.png" alt="Snapflare in-place editor with floating glass tool column, step style flyout, OCR text highlight, numbered steps and pixelate redaction" width="880">
+  <br>
+  <sub>In-place editor over a live desktop: floating glass tool column, step style flyout, OCR-snapped text highlight, numbered steps and pixelate redaction.</sub>
+</p>
+
 ## Download
 
 Grab it from the [latest release](https://github.com/winters27/snapflare/releases/latest).
@@ -63,6 +69,21 @@ and updates itself from the tray menu, installed or portable.
 > SHA-256 of every file in `SHA256SUMS`.
 
 ## Screenshots
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <a href=".github/assets/capture-overlay.png"><img src=".github/assets/capture-overlay.png" alt="Snapflare instant-freeze capture overlay with resize handles, inline tools and mode dock"></a>
+      <br>
+      <sub><b>Capture overlay</b> · Instant freeze with live resize handles, inline tools and mode dock</sub>
+    </td>
+    <td align="center" width="50%">
+      <a href=".github/assets/settings-showcase.png"><img src=".github/assets/settings-showcase.png" alt="Snapflare Settings window with six accent colors and smoked or OLED black glass themes"></a>
+      <br>
+      <sub><b>Settings</b> · Smoked glass or OLED black, six accents and custom hotkeys</sub>
+    </td>
+  </tr>
+</table>
 
 | Feature | What it does |
 | --- | --- |
